@@ -18,6 +18,11 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.health.actuate.endpoint.StatusAggregator;
+import org.springframework.boot.health.contributor.CompositeHealthContributor;
+import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -72,6 +77,10 @@ class SpringboardJpaReaderOutageIntegrationTest {
 
 	@Autowired
 	private PlatformTransactionManager transactionManager;
+
+	@Autowired
+	@Qualifier("dbHealthContributor")
+	private CompositeHealthContributor dbHealth;
 
 	@BeforeEach
 	void readerSchema() throws SQLException {
@@ -219,6 +228,14 @@ class SpringboardJpaReaderOutageIntegrationTest {
 			assertWriterStillServes();
 			Long viaNoTransaction = jdbcTemplate.queryForObject("select count(*) from wallet", Long.class);
 			assertThat(viaNoTransaction).isPositive();
+
+			Status writer = ((HealthIndicator) dbHealth.getContributor("writer")).health().getStatus();
+			Status reader = ((HealthIndicator) dbHealth.getContributor("reader")).health().getStatus();
+			assertThat(writer).isEqualTo(Status.UP);
+			assertThat(reader).isEqualTo(Status.UNKNOWN);
+			assertThat(StatusAggregator.getDefault().getAggregateStatus(writer, reader))
+					.as("a reader outage must not take the app out of the load balancer")
+					.isEqualTo(Status.UP);
 		});
 	}
 

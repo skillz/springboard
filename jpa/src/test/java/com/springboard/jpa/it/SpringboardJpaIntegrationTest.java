@@ -22,7 +22,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.health.contributor.CompositeHealthContributor;
+import org.springframework.boot.health.contributor.HealthContributors;
+import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
@@ -95,6 +100,9 @@ class SpringboardJpaIntegrationTest {
 	@Autowired
 	private Environment environment;
 
+	@Autowired
+	private ApplicationContext applicationContext;
+
 	@BeforeEach
 	void resetDatabases() throws SQLException {
 		walletJpaRepository.deleteAllInBatch();
@@ -149,7 +157,7 @@ class SpringboardJpaIntegrationTest {
 		assertThat(environment.getProperty("spring.jpa.open-in-view", Boolean.class)).isFalse();
 		assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
 		assertThat(writerDataSource.getKeepaliveTime()).isEqualTo(120_000L);
-		assertThat(writerDataSource.getLeakDetectionThreshold()).isEqualTo(30_000L);
+		assertThat(writerDataSource.getLeakDetectionThreshold()).isZero();
 		assertThat(readerDataSource.getKeepaliveTime()).isEqualTo(120_000L);
 		assertThat(readerDataSource.getDataSourceProperties()).containsEntry("socketTimeout", "30");
 		assertThat(writerDataSource.getDataSourceProperties()).doesNotContainKey("socketTimeout");
@@ -163,6 +171,31 @@ class SpringboardJpaIntegrationTest {
 
 		assertThat(onWriter).isEqualTo(1);
 		assertThat(onReader).isZero();
+	}
+
+	@Test
+	void readerConnections_cancelStatementsAfter25s_writerConnectionsNever() {
+		String onReader = readOnly().execute(status -> jdbcTemplate.queryForObject("show statement_timeout", String.class));
+		String onWriter = readWrite().execute(status -> jdbcTemplate.queryForObject("show statement_timeout", String.class));
+
+		assertThat(onReader).isEqualTo("25s");
+		assertThat(onWriter).isEqualTo("0");
+	}
+
+	@Test
+	void dbHealth_probesEachPoolOnce_underItsOwnName() {
+		CompositeHealthContributor db = applicationContext.getBean("dbHealthContributor", CompositeHealthContributor.class);
+
+		assertThat(db.stream().map(HealthContributors.Entry::name)).containsExactlyInAnyOrder("writer", "reader");
+		assertThat(((HealthIndicator) db.getContributor("writer")).health().getStatus()).isEqualTo(Status.UP);
+		assertThat(((HealthIndicator) db.getContributor("reader")).health().getStatus()).isEqualTo(Status.UP);
+	}
+
+	@Test
+	void poolGauges_areReportedPerPool_notAgainForTheRoutingProxy() {
+		assertThat(meterRegistry.find("jdbc.connections.max").gauges())
+				.extracting(gauge -> gauge.getId().getTag("name"))
+				.containsExactlyInAnyOrder("writer", "reader");
 	}
 
 	@Test

@@ -33,8 +33,9 @@ class SpringboardJpaDefaultsEnvironmentPostProcessorTest {
 		assertThat(environment.getProperty("spring.jpa.properties.hibernate.default_batch_fetch_size", Integer.class))
 				.isEqualTo(16);
 		assertThat(environment.getProperty("spring.datasource.hikari.keepalive-time", Long.class)).isEqualTo(120_000L);
-		assertThat(environment.getProperty("spring.datasource.hikari.leak-detection-threshold", Long.class))
-				.isEqualTo(30_000L);
+		assertThat(environment.getProperty("spring.datasource.hikari.leak-detection-threshold"))
+				.as("leak detection captures a stack trace on every borrow; off unless an environment turns it on")
+				.isNull();
 		assertThat(environment.getProperty(
 				"management.metrics.distribution.percentiles-histogram.hikaricp.connections.acquire", Boolean.class))
 				.isTrue();
@@ -44,12 +45,15 @@ class SpringboardJpaDefaultsEnvironmentPostProcessorTest {
 	}
 
 	@Test
-	void readerOnly_getsASocketTimeout() {
+	void readerOnly_getsASocketTimeout_andAShorterStatementTimeout() {
 		MockEnvironment environment = process(Map.of());
 
 		assertThat(environment.getProperty(
 				"springboard.datasource.reader.hikari.data-source-properties.socketTimeout", Integer.class)).isEqualTo(30);
+		assertThat(environment.getProperty("springboard.datasource.reader.hikari.data-source-properties.options"))
+				.isEqualTo("-c statement_timeout=25s");
 		assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.socketTimeout")).isNull();
+		assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.options")).isNull();
 	}
 
 	@Test

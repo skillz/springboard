@@ -1,5 +1,7 @@
 package com.springboard.jpa.datasource;
 
+import java.util.Map;
+
 import javax.sql.DataSource;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -12,20 +14,25 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.health.autoconfigure.contributor.ConditionalOnEnabledHealthIndicator;
+import org.springframework.boot.health.contributor.CompositeHealthContributor;
+import org.springframework.boot.health.contributor.HealthContributor;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DataSourceBuilder;
+import org.springframework.boot.jdbc.health.DataSourceHealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 
-
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.pool.HikariPool;
+
+import io.micrometer.core.instrument.config.MeterFilter;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -47,6 +54,8 @@ import lombok.extern.slf4j.Slf4j;
 public class SpringboardReaderDataSourceAutoConfiguration {
 
 	static final String READER_POOL_NAME = "reader";
+	/** Spring Boot's pool-metrics {@code name} tag for the bean called {@code dataSource}: the routing proxy. */
+	static final String ROUTING_POOL_METRICS_NAME = "dataSource";
 
 	/**
 	 * Connection details win over {@code spring.datasource.*} as in Spring Boot's own datasource, so a
@@ -109,5 +118,29 @@ public class SpringboardReaderDataSourceAutoConfiguration {
 	public DataSource dataSource(@Qualifier("writerDataSource") DataSource writer,
 			@Qualifier("readerDataSource") DataSource reader) {
 		return new LazyConnectionDataSourceProxy(new ReadWriteRoutingDataSource(writer, reader));
+	}
+
+	/**
+	 * Replaces Spring Boot's {@code db} health contributor, which would probe both pools twice (once
+	 * each by bean, once more through the routing proxy) and turn the whole application DOWN when only
+	 * the reader is. Each pool is probed once; the reader through {@link ReaderHealthIndicator}.
+	 */
+	@Bean
+	@ConditionalOnEnabledHealthIndicator("db")
+	public HealthContributor dbHealthContributor(@Qualifier("writerDataSource") DataSource writer,
+			@Qualifier("readerDataSource") DataSource reader) {
+		return CompositeHealthContributor.fromMap(Map.of(
+				"writer", new DataSourceHealthIndicator(writer),
+				READER_POOL_NAME, new ReaderHealthIndicator(new DataSourceHealthIndicator(reader))));
+	}
+
+	/**
+	 * Spring Boot binds {@code jdbc.connections.*} gauges for every {@code DataSource} bean. The routing
+	 * proxy unwraps to the writer, so its series would repeat the writer's under {@code name=dataSource}.
+	 */
+	@Bean
+	public MeterFilter routingDataSourcePoolMetricsFilter() {
+		return MeterFilter.deny(id -> id.getName().startsWith("jdbc.connections")
+				&& ROUTING_POOL_METRICS_NAME.equals(id.getTag("name")));
 	}
 }
