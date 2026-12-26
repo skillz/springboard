@@ -98,4 +98,4 @@ The one sanctioned nesting is a transport with genuinely separate capabilities: 
 | Servlet container | Jetty | Tomcat (excluded and banned) |
 | Logging | Log4j 2, async via LMAX Disruptor | Logback (excluded and banned) |
 | JSON | Jackson 3 (`tools.jackson.*`); annotations stay `com.fasterxml.jackson.annotation` | Jackson 2 |
-| Async | Virtual threads (`Promise`, `virtualThreadExecutor`) | Fixed thread pools |
+| Async | Virtual threads (`Promise`, `@Async` on Spring Boot's `applicationTaskExecutor`) | Fixed thread pools |

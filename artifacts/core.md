@@ -77,7 +77,7 @@ The short JSON keys are the wire contract.
 ## DTOs and mappers — `domain/`
 
 - `BaseDto<ID>`: `id`, `crat` (createdAt), `upat` (updatedAt), `v` (version). Serializable; null fields omitted.
-- `BaseMapper<Dto, Entity>`: MapStruct contract with `toEntity`, `fromEntity`, and `patch(patch, target)`, which copies only non-null fields (null means "leave unchanged", so a field can't be cleared through it).
+- `BaseMapper<Dto extends BaseDto<?>, Entity>`: MapStruct contract with `toEntity`, `fromEntity`, and `patch(patch, target)`, which copies only non-null fields (null means "leave unchanged", so a field can't be cleared through it). `patch` never copies the base fields (`id`, `version`, `createdAt`, `updatedAt`): they stay as loaded, so a body carrying another `id` or a chosen `v` can't retarget the update or defeat optimistic locking. To check a client's `v`, compare it in the Dao before patching.
 - The persistent base class comes with the store module and is named after the store: `BaseJpaEntity<ID>` in `springboard-jpa` ([jpa.md](jpa.md)), `BaseMongoEntity<ID>` in `springboard-mongo` (planned). Both have the same Java fields as `BaseDto` (`id`, `createdAt`, `updatedAt`, `version`), so one `BaseMapper` maps either with no `@Mapping`. A service's persistent classes are `*Entity` in both stores (`WalletEntity extends BaseJpaEntity<Long>`, `LedgerEntity extends BaseMongoEntity<String>`).
 
 ```java
@@ -98,20 +98,22 @@ public interface WalletMapper extends BaseMapper<WalletDto, WalletEntity> { }
 Inbound, springboard-web reads every entry. Outbound propagation (HTTP client, Kafka) will iterate the same enum, so a new entry flows end to end.
 
 - `MDCContext.wrap(Runnable | Callable)` snapshots the caller's MDC **at wrap time** and restores it on the running thread, then clears it. A wrapped `Runnable` logs and swallows its exception (nothing awaits it); a `Callable` propagates it.
+- `MdcTaskDecorator` (a bean) carries the submitting thread's MDC onto Spring Boot's `applicationTaskExecutor`: `@Async`, Spring MVC async requests, and anything submitted to it. Boot composes it with any `TaskDecorator` beans a service adds.
 - `MdcSchedulingTaskDecorator` gives every `@Scheduled` run a fresh `X-Req-Id` when none is set. It is applied to both `SimpleAsyncTaskScheduler` (used when `spring.threads.virtual.enabled=true`) and `ThreadPoolTaskScheduler`.
 
-## Async — `utils/Promise`, `virtualThreadExecutor`
+## Async — `utils/Promise`, `@Async`
 
 ```java
 Promise.runAsync(() -> notify(userId));                 // fire and forget, new virtual thread
 List<?> results = Promise.all(List.of(() -> a(), () -> b()));   // parallel, results in input order
+List<?> results = Promise.all(List.of(() -> a(), () -> b()), Duration.ofSeconds(2));   // same, with a deadline
 ```
 
-Both carry the caller's MDC. `Promise.all` rethrows the first failure wrapped in `RuntimeException`.
+Both carry the caller's MDC. `Promise.all` fails fast: the first task to fail ends the call, the other tasks are interrupted (not awaited), and the failure is rethrown as is if it's a `RuntimeException` or `Error` (so a `SpringboardException` keeps its status), wrapped in `RuntimeException` if it's checked. With a timeout, tasks still running at the deadline are interrupted and a `RuntimeException` caused by `TimeoutException` is thrown. `Promise.runAsync` threads aren't tracked: work still running at shutdown is not drained; use `@Async` for work that must finish.
 
 Virtual threads are on by default (`spring.threads.virtual.enabled=true`, see Defaults), so Spring's own executors use them too. Don't use `synchronized` around blocking calls: it pins the carrier thread; use `ReentrantLock`.
 
-`@EnableAsync` is on, and a `virtualThreadExecutor` bean exists for `@Async("virtualThreadExecutor")`. Never create fixed thread pools for this.
+`@EnableAsync` is on. Plain `@Async` runs on Spring Boot's `applicationTaskExecutor`: a virtual thread per task with virtual threads on, carrying the caller's MDC, configured by `spring.task.execution.*` (e.g. `simple.concurrency-limit`), and drained for up to 30 s on shutdown. `virtualThreadExecutor` is an alias of it, so `@Async("virtualThreadExecutor")` keeps working. springboard declares no `Executor` bean, because any `Executor` bean stops Boot from building `applicationTaskExecutor`; a service that declares its own `Executor` loses it (and the alias). Never create fixed thread pools for this.
 
 ## Ids — `utils/IdGenerator`
 
@@ -174,6 +176,7 @@ Tags are `k, v, k, v`; an odd count throws. **Tag values must be bounded** (curr
 - Profiles `prod` or `dev`: ECS JSON lines on stdout, with `service.name` / `service.version` from `spring.application.name` / `app.version` and every MDC entry.
 - Any other profile: coloured text, `[time] [LEVEL] [thread] [X-Req-Id] [trace_id] [X-User-Id] logger - message`. Empty MDC slots print `[--]`.
 - All loggers are async (Disruptor), garbage-free mode is on, message lookups (Log4Shell) are off.
+- The async ring buffer holds 256K events (preallocated, roughly 30-60 MB). If it fills, INFO/DEBUG/TRACE are dropped rather than stalling request threads; WARN and ERROR wait for a slot and are never dropped (`log4j2.asyncQueueFullPolicy=Discard`, `log4j2.discardThreshold=INFO`).
 - Levels: `logging.level.<package>` in `application.yaml`. A different layout: ship your own `log4j2-spring.xml`; it replaces this one entirely.
 - In the pattern use `%equals{%X{key}}{}{--}`, never `%X{key:-default}`: Log4j 2 splits hyphenated keys at the wrong dash and prints nothing.
 - Never promote `X-Req-Id` / `X-User-Id` to log labels or indexed keys; they are high-cardinality.
@@ -186,6 +189,7 @@ Seeded at the lowest precedence by `SpringboardCoreDefaultsEnvironmentPostProces
 |---|---|
 | JVM default time zone, `spring.jackson.time-zone` | UTC |
 | `spring.threads.virtual.enabled` | `true`: Jetty requests, Spring's default `@Async` executor and `@Scheduled` run on virtual threads. Set `false` to opt out. |
+| `spring.task.execution.shutdown.await-termination` / `await-termination-period` | `true` / `30s`: on shutdown, `@Async` work still running gets up to 30 s to finish before pools close |
 | `management.endpoints.web.exposure.include` | `health,info,prometheus` |
 | `management.endpoint.health.show-details` | `when-authorized` |
 | `management.prometheus.metrics.export.enabled` | `true` |

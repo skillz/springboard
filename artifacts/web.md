@@ -46,6 +46,8 @@ Per request it:
 3. Sets `X-Req-Id` on the response.
 4. Clears MDC when the request ends, even on failure.
 
+Async redispatches (a controller returning `CompletableFuture`, `DeferredResult`, `Callable`) and error dispatches (`/error` after `sendError` or a filter failure) run with the same MDC as the request, so their log lines carry its `X-Req-Id`. An error dispatch of a request the filter never saw gets its own id.
+
 The client IP deliberately ignores `X-Forwarded-For`: behind a load balancer it can carry an internal hop rather than the client. Quoting, IPv6 brackets and an IPv4 port are stripped; `for=unknown` / `for=_hidden` fall back to the transport address.
 
 At `DEBUG` the filter also logs `Incoming request: METHOD URI | Body: …` (64 KB cap; `/actuator/**`, `/health`, `/ready` skipped). Bodies carry personal data: keep this at DEBUG. At INFO the request isn't buffered at all.
@@ -59,10 +61,12 @@ Every failure returns `{"s":0,"m":"<message>"}`.
 | Any `SpringboardException` | The status it carries | `userMessage()` of its `ErrorCode` |
 | `MethodArgumentNotValidException` (`@Valid`) | 400 | `field: reason` of the first error, e.g. `body.name: must not be blank` |
 | `HttpMessageNotReadableException` (malformed JSON) | 400 | Fixed text |
-| Spring MVC 4xx errors (unknown path, wrong method, unsupported media type) | Their own status | Spring's detail |
+| Spring MVC 4xx errors (unknown path, wrong method, unsupported media type), `ResponseStatusException` 4xx | Their own status | Spring's detail |
+| Spring MVC 5xx errors (async request timeout → 503), `ResponseStatusException` 5xx | Their own status | Generic text |
+| Client disconnected mid-response (broken pipe, connection reset) | Nothing is written | — |
 | Anything else | 500 | Generic text; the exception is logged, never returned |
 
-4xx are logged at WARN, 5xx at ERROR with the stack trace.
+Any status code works, including ones outside Spring's `HttpStatus` enum (e.g. a `SpringboardException` with 499). 4xx are logged at WARN; framework 5xx at ERROR without the stack trace; anything else at ERROR with it; a client disconnect at DEBUG.
 
 The interceptor has the lowest precedence. A service that needs a different body shape for its own exception declares a `@RestControllerAdvice` with `@Order(Ordered.HIGHEST_PRECEDENCE)` that handles only that type. It must not declare `@ExceptionHandler(Exception.class)`; that is springboard's catch-all.
 
@@ -94,7 +98,7 @@ springboard:
         description: Local
 ```
 
-Controller conventions: `@Tag(name, description)` per controller, `@Operation(summary, description)` per handler, `@Schema(description, example)` on DTO fields. Declare `@ApiResponse` only for something specific to the endpoint (e.g. a 402); the defaults are added already. To hide the docs in an environment, set `springdoc.swagger-ui.enabled: false` there.
+Controller conventions: `@Tag(name, description)` per controller, `@Operation(summary, description)` per handler, `@Schema(description, example)` on DTO fields. Declare `@ApiResponse` only for something specific to the endpoint (e.g. a 402); the defaults are added already. To hide the docs in an environment, set both `springdoc.api-docs.enabled: false` (the spec at `/v3/api-docs`) and `springdoc.swagger-ui.enabled: false` (the UI) there; the UI flag alone leaves the spec served.
 
 ## Endpoint logging — `web.APIEndpointLogger`
 
@@ -111,4 +115,5 @@ Seeded at the lowest precedence by `SpringboardWebDefaultsEnvironmentPostProcess
 | `springdoc.swagger-ui.try-it-out-enabled`, `display-request-duration`, `persist-authorization`, `filter`, `deep-linking` | `true` |
 | `springdoc.show-actuator` | `false` |
 | `springdoc.paths-to-exclude` | `/error` |
+| `springdoc.allowed-locales` | `en`: the spec is built and cached once, whatever `Accept-Language` a caller sends |
 | `management.metrics.distribution.percentiles-histogram.http.server.requests` | `true` |

@@ -105,7 +105,9 @@ springboard:
 ```
 
 - `@Transactional(readOnly = true)` work gets a reader connection. Everything else, including Flyway, gets the writer.
-- The writer pool is built as Spring Boot would build it: from a `JdbcConnectionDetails` bean if there is one (Testcontainers `@ServiceConnection`, Docker Compose support), otherwise from `spring.datasource.*`, plus `spring.datasource.hikari.*`. The reader pool is named `reader` in Hikari metrics.
+- The writer pool is built as Spring Boot would build it: from a `JdbcConnectionDetails` bean if there is one (Testcontainers `@ServiceConnection`, Docker Compose support), otherwise from `spring.datasource.*`, plus `spring.datasource.hikari.*`.
+- The reader pool gets every `spring.datasource.hikari.*` setting the writer has (auto-commit, transaction isolation, schema, connection init SQL, credentials provider, timeouts, pool size, driver properties), then `springboard.datasource.reader.hikari.*` on top; credentials and driver default to the writer's. It is named `reader` in Hikari metrics.
+- The reader pool starts at application startup, so a wrong URL or password shows up in the startup log rather than on the first read. If the reader is unreachable then, the app still starts and logs a WARN (`Reader database unreachable at startup`); the pool keeps retrying in the background and reads fail until the reader is reachable.
 - A service that declares its own `DataSource` bean turns routing off.
 - **Spring Data's own read methods (`findById`, `findAll`, `count`, …) are `readOnly` transactions.** Called outside a service transaction, they read the replica. To read your own write before the replica catches up, call them inside a read-write `@Transactional` service method.
 - How it works: an `AbstractRoutingDataSource` keyed on the transaction's read-only flag, behind a `LazyConnectionDataSourceProxy` that defers fetching the physical connection until the first statement, when the flag is known.
@@ -154,6 +156,7 @@ Measured in `SpringboardJpaReaderOutageIntegrationTest`, with the reader's `conn
 - **The error comes from the first statement**, not from the start of the transaction, because the connection is fetched lazily. It's a `DataAccessException`; the subtype depends on how the connection died (`DataAccessResourceFailureException`, or `JpaSystemException` when Postgres sends its shutdown notice first), so catch `DataAccessException`.
 - **Reader stopped (connection refused):** a connection used in the last 500 ms is handed out without a check and fails at once (I/O error). After that, reads wait out the reader's `connection-timeout` (Hikari's default is 30 s) and then fail.
 - **Reader hung (accepts TCP, never answers):** an idle connection fails Hikari's validation after `validation-timeout` (5 s), then the read waits out `connection-timeout`. A statement on a connection already in use fails after the reader's socket timeout (30 s by default; pgjdbc alone would wait forever). Change it with `springboard.datasource.reader.hikari.data-source-properties.socketTimeout`, or with `socketTimeout=` on the reader URL, which takes precedence.
+- **Reader down at startup:** the app starts with a WARN; reads fail as above until the reader is reachable.
 - Once the reader is back, reads recover without a restart.
 
 ## Defaults
