@@ -6,8 +6,8 @@ The base framework for Skillz Spring Boot services. A service parents on one POM
 
 ```xml
 <parent>
-  <groupId>com.springboard</groupId>
-  <artifactId>springboard</artifactId>
+  <groupId>com.springboard.boot</groupId>
+  <artifactId>springboard-parent</artifactId>
   <version>1.0.0-SNAPSHOT</version>
   <relativePath/>
 </parent>
@@ -27,7 +27,7 @@ That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step b
 
 | Artifact | How a service gets it | What it brings |
 |---|---|---|
-| `springboard` | `<parent>` | Pins, compiler + Lombok/MapStruct processors, Logback/Tomcat ban, JaCoCo, test stack, and `springboard-core` |
+| `springboard-parent` | `<parent>` | Pins, compiler + Lombok/MapStruct processors, Logback/Tomcat ban, JaCoCo, test stack, and `springboard-core` |
 | `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SkillzException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `MetricsClient`, MDC propagation — [docs/core.md](docs/core.md) |
 | `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [docs/web.md](docs/web.md) |
 

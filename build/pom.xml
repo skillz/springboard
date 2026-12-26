@@ -6,10 +6,10 @@
 
   <!--
       Internal build parent. Every springboard module parents on this, and so does the
-      consumer-facing `springboard` pom, which means every service inherits it too:
-      service → springboard → springboard-build → spring-boot-starter-parent.
+      consumer-facing `springboard-parent` pom (com.springboard.boot), which means every service inherits it too:
+      service → springboard-parent → springboard-build → spring-boot-starter-parent.
 
-      It exists because springboard-core cannot parent on `springboard`: `springboard`
+      It exists because springboard-core cannot parent on `springboard-parent`: it
       depends on springboard-core (so services get it without declaring it), and a module
       cannot both be depended on by its parent and inherit from it.
   -->

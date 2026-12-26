@@ -164,9 +164,9 @@ Why springboard is built the way it is. Each entry records the decision, the alt
 - **Alternatives:** Leave it to each service's `application.yaml` (the previous framework and the foundation until now).
 - **Rationale:** The parent is meant to be the whole setup; the coding principles already assume virtual threads, and a forgotten property silently put services back on platform-thread pools. Cost: code using `synchronized` around blocking calls, or blocking native calls, can pin carrier threads — use `ReentrantLock` (already a rule).
 
-## D-023 · 2026-12-26 · Java package root and Maven groupId are `com.springboard`
+## D-023 · 2026-12-26 · Package root `com.springboard`; services parent on `com.springboard.boot:springboard-parent`
 **Status:** Accepted · updates the coordinate in D-001 and the package root in D-009's rationale; both decisions otherwise stand
 
-- **Decision:** All springboard modules use the `com.springboard` package root (`com.springboard.<area>`, `com.springboard.web.<area>` in web) instead of `com.skillz.boot.springboard`. The Maven groupId moves from `com.skillz.boot` to `com.springboard` with it, so a service parents on `com.springboard:springboard`.
-- **Alternatives:** Keep `com.skillz.boot.springboard` and the `com.skillz.boot` groupId.
-- **Rationale:** Shorter imports in every service, and package and coordinates that name the framework, not the org; package root and groupId match. The no-`@ComponentScan` rule still holds: modules still share one root.
+- **Decision:** All springboard modules use the `com.springboard` package root (`com.springboard.<area>`, `com.springboard.web.<area>` in web) instead of `com.skillz.boot.springboard`. The Maven groupId of the modules (`springboard-build`, `springboard-core`, `springboard-web`, …) moves from `com.skillz.boot` to `com.springboard`. The root pom services parent on becomes `com.springboard.boot:springboard-parent` (was `com.skillz.boot:springboard`); opt-in modules are still declared as `com.springboard:springboard-<name>`.
+- **Alternatives:** Keep `com.skillz.boot.springboard`, the `com.skillz.boot` groupId and the `springboard` parent artifactId; one groupId (`com.springboard`) for the parent too.
+- **Rationale:** Shorter imports in every service, and package and coordinates that name the framework, not the org; `springboard-parent` makes the parent's role explicit in a service pom, as `spring-boot-starter-parent` does. The no-`@ComponentScan` rule still holds: modules still share one root.

@@ -18,7 +18,7 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 
 | Path | Artifact | Role |
 |---|---|---|
-| `pom.xml` | `springboard` | What services parent on; brings `springboard-core`; reactor aggregator |
+| `pom.xml` | `springboard-parent` | What services parent on; brings `springboard-core`; reactor aggregator |
 | `build/pom.xml` | `springboard-build` | Parent of the root and every module: **all version properties, depMgmt, plugins, enforcer, test stack** |
 | `core/` | `springboard-core` | Always on a service's classpath; no web server |
 | `web/` | `springboard-web` | Opt-in HTTP stack (Jetty) |

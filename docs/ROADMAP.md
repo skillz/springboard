@@ -16,7 +16,7 @@ Status: `✅ Done` · `Next` · `Planned` · `Blocked (reason)`
 ## 1. Foundation — ✅ Done (2026-12-21)
 
 - `springboard-build`: pins, depMgmt, compiler + Lombok/MapStruct processors, enforcer (Logback/Tomcat ban), JaCoCo + summary, test stack.
-- `springboard` root parent: brings `springboard-core`; services declare only the parent.
+- `springboard-parent` root parent: brings `springboard-core`; services declare only the parent.
 - `springboard-core`: Log4j 2, actuator + Prometheus, validation, Jackson 3, error model, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `MetricsClient`, defaults.
 - `springboard-web`: Spring MVC on Jetty, `RequestContext` + filter, error envelope, projections, OpenAPI.
 - Docs, skills, `DECISIONS.md`, this roadmap.

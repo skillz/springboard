@@ -6,10 +6,10 @@ How springboard is laid out, how its dependencies reach a service, and how its b
 
 ```
 springboard/
-├── pom.xml        com.springboard:springboard        packaging pom  — what services parent on; reactor aggregator
-├── build/pom.xml  com.springboard:springboard-build  packaging pom  — pins, plugins, enforcer, test stack
-├── core/          com.springboard:springboard-core   jar            — always on a service's classpath
-└── web/           com.springboard:springboard-web    jar            — opt-in HTTP stack
+├── pom.xml        com.springboard.boot:springboard-parent  packaging pom  — what services parent on; reactor aggregator
+├── build/pom.xml  com.springboard:springboard-build        packaging pom  — pins, plugins, enforcer, test stack
+├── core/          com.springboard:springboard-core         jar            — always on a service's classpath
+└── web/           com.springboard:springboard-web          jar            — opt-in HTTP stack
 ```
 
 | Module | On the classpath | Contents |
@@ -22,7 +22,7 @@ Planned modules (not built yet): `springboard-jpa` (JPA + Postgres + Flyway, `Ba
 ## The parent chain
 
 ```
-cashier-service ──parent──▶ springboard ──parent──▶ springboard-build ──parent──▶ spring-boot-starter-parent
+cashier-service ──parent──▶ springboard-parent ──parent──▶ springboard-build ──parent──▶ spring-boot-starter-parent
                                  │
                                  └── <dependencies> springboard-core   (inherited by every service)
 
@@ -31,14 +31,14 @@ springboard-web  ──parent──▶ springboard-build
 ```
 
 - **Why the root can't hold code:** a POM used as `<parent>` must be `packaging=pom`, and a pom-packaged project never compiles its `src/`. The code lives in modules.
-- **Why `springboard-build` exists:** the root `springboard` pom depends on `springboard-core` so services get it without declaring it. If `core` also parented on the root, Maven would see a cycle. So both the root and every module parent on `springboard-build`, which holds everything they share.
-- **Aggregation is separate from inheritance.** The root lists `build`, `core` and `web` as `<modules>` and also depends on `core`; Maven sorts the reactor as build → core → web → springboard.
+- **Why `springboard-build` exists:** the root `springboard-parent` pom depends on `springboard-core` so services get it without declaring it. If `core` also parented on the root, Maven would see a cycle. So both the root and every module parent on `springboard-build`, which holds everything they share.
+- **Aggregation is separate from inheritance.** The root lists `build`, `core` and `web` as `<modules>` and also depends on `core`; Maven sorts the reactor as build → core → web → springboard-parent.
 
 ## How dependencies reach a service
 
 | What | Mechanism |
 |---|---|
-| `springboard-core` and its stack | Root `springboard` `<dependencies>`: inherited by every child |
+| `springboard-core` and its stack | Root `springboard-parent` `<dependencies>`: inherited by every child |
 | Test stack (`spring-boot-starter-test`, Logback excluded) | `springboard-build` `<dependencies>` at `test` scope: inherited, never on the production classpath |
 | Versions of springboard modules | `springboard-build` `<dependencyManagement>`, using the `springboard.version` property |
 | Versions of third-party libraries | `springboard-build` properties and `<dependencyManagement>`, then the Spring Boot BOM |

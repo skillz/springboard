@@ -8,8 +8,8 @@
       The pom every Skillz service parents on:
 
         <parent>
-          <groupId>com.springboard</groupId>
-          <artifactId>springboard</artifactId>
+          <groupId>com.springboard.boot</groupId>
+          <artifactId>springboard-parent</artifactId>
           <version>…</version>
           <relativePath/>
         </parent>
@@ -27,7 +27,8 @@
     <relativePath>build/pom.xml</relativePath>
   </parent>
 
-  <artifactId>springboard</artifactId>
+  <groupId>com.springboard.boot</groupId>
+  <artifactId>springboard-parent</artifactId>
   <packaging>pom</packaging>
   <name>Springboard</name>
   <description>

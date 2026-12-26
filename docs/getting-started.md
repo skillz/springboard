@@ -7,8 +7,8 @@
   <modelVersion>4.0.0</modelVersion>
 
   <parent>
-    <groupId>com.springboard</groupId>
-    <artifactId>springboard</artifactId>
+    <groupId>com.springboard.boot</groupId>
+    <artifactId>springboard-parent</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <relativePath/>
   </parent>
