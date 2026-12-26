@@ -161,6 +161,25 @@ class SpringboardCoreAutoConfigurationTest {
 		});
 	}
 
+	@Test
+	void scheduledJobs_getTheServicesTaskDecorator_andARequestId() {
+		TaskDecorator marking = task -> () -> {
+			MDC.put("decorated", "yes");
+			task.run();
+		};
+		runner.withUserConfiguration(AsyncWithSchedulingConfig.class)
+				.withBean("serviceTaskDecorator", TaskDecorator.class, () -> marking)
+				.run(context -> {
+					Executor scheduler = context.getBean("taskScheduler", Executor.class);
+					CompletableFuture<String> seen = new CompletableFuture<>();
+
+					scheduler.execute(() -> seen.complete(
+							MDC.get("decorated") + ":" + (MDC.get(CustomHeaders.REQUEST_ID_HEADER.getKey()) != null)));
+
+					assertThat(seen.get(5, TimeUnit.SECONDS)).isEqualTo("yes:true");
+				});
+	}
+
 	private void sleep(long millis) {
 		try {
 			Thread.sleep(millis);

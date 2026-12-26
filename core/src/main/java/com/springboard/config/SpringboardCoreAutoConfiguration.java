@@ -1,5 +1,9 @@
 package com.springboard.config;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -7,6 +11,8 @@ import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguratio
 import org.springframework.boot.task.SimpleAsyncTaskSchedulerCustomizer;
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.task.TaskDecorator;
+import org.springframework.core.task.support.CompositeTaskDecorator;
 import org.springframework.scheduling.annotation.EnableAsync;
 
 import com.springboard.context.MdcSchedulingTaskDecorator;
@@ -81,16 +87,31 @@ public class SpringboardCoreAutoConfiguration {
 	 * {@code SimpleAsyncTaskScheduler} when {@code spring.threads.virtual.enabled=true} and a
 	 * {@code ThreadPoolTaskScheduler} otherwise, so both are customized. Neither applies in a
 	 * service without scheduling: Boot then builds no scheduler.
+	 *
+	 * <p>A customizer runs after Boot has set the scheduler's decorator from the {@code TaskDecorator}
+	 * beans, and replaces it, so the beans are composed in again here (a service's tracing decorator
+	 * keeps working on {@code @Scheduled} jobs).
 	 */
 	@Bean
-	public SimpleAsyncTaskSchedulerCustomizer mdcSimpleAsyncTaskSchedulerCustomizer(IdGenerator idGenerator) {
-		MdcSchedulingTaskDecorator decorator = new MdcSchedulingTaskDecorator(idGenerator);
-		return scheduler -> scheduler.setTaskDecorator(decorator);
+	public SimpleAsyncTaskSchedulerCustomizer mdcSimpleAsyncTaskSchedulerCustomizer(IdGenerator idGenerator,
+			ObjectProvider<TaskDecorator> taskDecorators) {
+		return scheduler -> scheduler.setTaskDecorator(schedulingTaskDecorator(idGenerator, taskDecorators));
 	}
 
 	@Bean
-	public ThreadPoolTaskSchedulerCustomizer mdcThreadPoolTaskSchedulerCustomizer(IdGenerator idGenerator) {
-		MdcSchedulingTaskDecorator decorator = new MdcSchedulingTaskDecorator(idGenerator);
-		return scheduler -> scheduler.setTaskDecorator(decorator);
+	public ThreadPoolTaskSchedulerCustomizer mdcThreadPoolTaskSchedulerCustomizer(IdGenerator idGenerator,
+			ObjectProvider<TaskDecorator> taskDecorators) {
+		return scheduler -> scheduler.setTaskDecorator(schedulingTaskDecorator(idGenerator, taskDecorators));
+	}
+
+	/**
+	 * The request-id decorator goes first, so it wraps innermost: {@link MdcTaskDecorator} restores the
+	 * MDC captured when the job was scheduled (empty) and would otherwise wipe the id.
+	 */
+	private TaskDecorator schedulingTaskDecorator(IdGenerator idGenerator, ObjectProvider<TaskDecorator> taskDecorators) {
+		List<TaskDecorator> decorators = new ArrayList<>();
+		decorators.add(new MdcSchedulingTaskDecorator(idGenerator));
+		taskDecorators.orderedStream().forEach(decorators::add);
+		return new CompositeTaskDecorator(decorators);
 	}
 }
