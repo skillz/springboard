@@ -25,7 +25,7 @@ com.example.<service>
     ├── service/                  *Service: orchestration, transaction boundaries
     ├── dao/                      *Dao: the only class that touches a repository
     ├── repository/               *JpaRepository / *MongoRepository / *OpenSearchRepository
-    └── model/                    *Entity, *Dto (extends BaseDto), *Mapper (extends BaseMapper)
+    └── model/                    *Entity (extends BaseJpaEntity / BaseMongoEntity), *Dto (extends BaseDto), *Mapper (extends BaseMapper)
 ```
 
 Resources (`src/main/resources/`):
@@ -33,7 +33,7 @@ Resources (`src/main/resources/`):
 ```
 application.yaml                  service config (overrides springboard's defaults)
 banner.txt                        optional startup banner
-db/migration/V<n>__<desc>.sql     Flyway migrations (once springboard-jpa exists)
+db/migration/V<n>__<desc>.sql     Flyway migrations (springboard-jpa)
 ```
 
 Don't add a `log4j2-spring.xml` unless you mean to replace springboard's logging entirely ([core.md](../../../docs/core.md#logging)).
@@ -58,7 +58,7 @@ The class suffix declares the layer, and the package and suffix must agree (a cl
 `Controller` / consumer → `Service` → `Dao` → repository.
 
 - **Only a `*Dao` touches a repository.** A service needing a repository method gets a pass-through on the Dao.
-- **An `*Entity` never leaves its Dao.** The Dao injects the mapper and its public methods take and return DTOs: `mapper.fromEntity(repo.save(mapper.toEntity(dto)))`. An entity in a service or controller signature is a layering violation.
+- **An `*Entity` never leaves its Dao.** The Dao injects the mapper and its public methods take and return DTOs: `mapper.fromEntity(repo.saveAndFlush(mapper.toEntity(dto)))` (flush before mapping, or inside a transaction the DTO carries the pre-update `version`/`updatedAt`). An entity in a service or controller signature is a layering violation.
 - **Clients are leaves.** A service or Dao may call a client; a client never calls a Dao, service or repository. Cache-aside (read cache → miss → remote → write cache) lives in the Dao.
 - **Types live by origin**: provider wire types in `client/<api>/dto/`; this service's envelopes in `data/`; entities, DTOs and internal value types in `domain/<feature>/model/`.
 - No interfaces for Daos or services: each has exactly one implementation.

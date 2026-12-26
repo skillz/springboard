@@ -22,8 +22,9 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 | `build/pom.xml` | `springboard-build` | Parent of the root and every module: **all version properties, depMgmt, plugins, enforcer, test stack** |
 | `core/` | `springboard-core` | Always on a service's classpath; no web server |
 | `web/` | `springboard-web` | Opt-in HTTP stack (Jetty) |
+| `jpa/` | `springboard-jpa` | Opt-in Postgres persistence (JPA, Flyway, reader routing) |
 
-`core` and `web` parent on `springboard-build`, not on the root: the root depends on `core`, so inheriting from it would be a cycle. Full picture: `docs/architecture.md`.
+Every module (`core`, `web`, `jpa`) parents on `springboard-build`, not on the root: the root depends on `core`, so inheriting from it would be a cycle. Full picture: `docs/architecture.md`.
 
 ## Start every session here
 
@@ -63,6 +64,7 @@ Everything else: read the matching page before working on the topic.
 | End-to-end usage with imports | `docs/example-service.md` |
 | Exceptions + `ErrorCode`, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `CurrencyUtil`, `MetricsClient`, logging, libraries to reach for | `docs/core.md` |
 | `RequestContext`, request filter, error mapping, projections, OpenAPI | `docs/web.md` |
+| `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA defaults | `docs/jpa.md` |
 | Parent chain, properties, plugins, coverage, package rules, bean wiring | `docs/architecture.md` |
 | Why something is built this way | `docs/DECISIONS.md` |
 

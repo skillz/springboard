@@ -11,6 +11,7 @@ The reference lives in `docs/` so people and Claude read the same text. Read the
 |---|---|
 | Error model, envelope, DTO/mapper, context headers + MDC, async, JSON, metrics, logging, core defaults, libraries to reach for | [docs/core.md](../../../docs/core.md) |
 | `RequestContext`, request filter and its order, error envelope, projections, OpenAPI, web defaults | [docs/web.md](../../../docs/web.md) |
+| `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA/Hikari defaults | [docs/jpa.md](../../../docs/jpa.md) |
 | Modules, parent chain, properties, plugins, coverage, packages, bean wiring | [docs/architecture.md](../../../docs/architecture.md) |
 | Why something is the way it is | [docs/DECISIONS.md](../../../docs/DECISIONS.md) |
 

@@ -30,8 +30,9 @@ That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step b
 | `springboard-parent` | `<parent>` | Pins, compiler + Lombok/MapStruct processors, Logback/Tomcat ban, JaCoCo, test stack, and `springboard-core` |
 | `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SpringboardException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `CurrencyUtil`, `MetricsClient`, MDC propagation — [docs/core.md](docs/core.md) |
 | `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [docs/web.md](docs/web.md) |
+| `springboard-jpa` | Version-less dependency | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults — [docs/jpa.md](docs/jpa.md) |
 
-Planned: `springboard-jpa`, `springboard-mongo`, `springboard-redis`, `springboard-kafka`, `springboard-http`.
+Planned: `springboard-mongo`, `springboard-redis`, `springboard-kafka`, `springboard-http`.
 
 ## Develop
 

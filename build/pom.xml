@@ -73,6 +73,11 @@
         <artifactId>springboard-web</artifactId>
         <version>${springboard.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.springboard</groupId>
+        <artifactId>springboard-jpa</artifactId>
+        <version>${springboard.version}</version>
+      </dependency>
 
       <dependency>
         <groupId>org.mapstruct</groupId>
