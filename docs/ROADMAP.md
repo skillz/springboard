@@ -50,4 +50,4 @@ Status: `✅ Done` · `Next` · `Planned` · `Blocked (reason)`
 | Keep the device/location headers in `CustomHeaders` as they are? | core, web |
 | Which trusted header the edge (load balancer / CDN) sets for the client IP (D-016) | web |
 | The token-type / principal model (D-017) | web, a future auth module |
-| Names: keep `SpringboardException` and the `*AutoConfiguration` suffix? | all modules |
+| Names: keep the `*AutoConfiguration` suffix? (`SpringboardException` settled in D-024) | all modules |

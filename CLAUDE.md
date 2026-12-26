@@ -41,7 +41,7 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 - Header names come from `CustomHeaders`; propagation code iterates the enum.
 - **Jackson 3 only**: `tools.jackson.*` for types, `com.fasterxml.jackson.annotation.*` for annotations. Never add `com.fasterxml.jackson.core:jackson-databind`. Jackson 3 sorts keys alphabetically; tests compare JSON trees, not strings.
 - Wire types (envelope, DTOs) get a (de)serialization round-trip test.
-- No `private static` methods; `public static` only on utility classes (`Promise`, `DefaultObjectMapper`).
+- No `private static` methods; `public static` only on utility classes (`Promise`, `DefaultObjectMapper`, `CurrencyUtil`).
 - Changing behaviour a service sees means updating the matching `docs/` page in the same change; a structural choice also gets a `DECISIONS.md` entry, and finished roadmap items are marked `✅ Done`.
 
 ## Where things are documented
@@ -61,7 +61,7 @@ Everything else: read the matching page before working on the topic.
 |---|---|
 | A service's pom, `application.yaml`, upgrading, overriding a version | `docs/getting-started.md` |
 | End-to-end usage with imports | `docs/example-service.md` |
-| Exceptions + `ErrorCode`, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `MetricsClient`, logging, libraries to reach for | `docs/core.md` |
+| Exceptions + `ErrorCode`, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `CurrencyUtil`, `MetricsClient`, logging, libraries to reach for | `docs/core.md` |
 | `RequestContext`, request filter, error mapping, projections, OpenAPI | `docs/web.md` |
 | Parent chain, properties, plugins, coverage, package rules, bean wiring | `docs/architecture.md` |
 | Why something is built this way | `docs/DECISIONS.md` |

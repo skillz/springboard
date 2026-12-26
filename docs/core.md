@@ -140,6 +140,20 @@ JsonNode tree = DefaultObjectMapper.getInstance().readTree(json);
 
 Where a Spring bean can be injected, prefer the `JsonMapper` bean.
 
+## Money — `utils/CurrencyUtil`, `utils/SupportedCurrency`
+
+Store amounts as `Long` minor units (cents). Convert to and from `BigDecimal` major units at the edges (display, provider APIs):
+
+```java
+BigDecimal major = CurrencyUtil.toMajor(1999L);                        // 19.99 (USD by default)
+Long minor = CurrencyUtil.toMinor(new BigDecimal("19.99"), SupportedCurrency.USD);   // 1999
+```
+
+- `BigDecimal`, never `double`: sums and comparisons stay exact. `toMajor` is always exact, scaled to the currency's fraction digits (`2000` → `20.00`).
+- `toMinor` rounds digits beyond the fraction digits half-up, away from zero (`19.995` → `2000`, `-19.995` → `-2000`); a result outside `Long` range throws `ArithmeticException`.
+- A `null` amount converts to `null`.
+- `SupportedCurrency` lists USD only; fraction digits come from ISO 4217. Add an entry when a service needs one.
+
 ## Metrics — `metrics/MetricsClient`
 
 Facade over Micrometer for business metrics. JVM, HTTP, pool and client metrics are already instrumented by Spring Boot.
@@ -184,7 +198,7 @@ Already on the classpath from `springboard-core`; use them before hand-rolling.
 - **`org.apache.commons.lang3`**: `StringUtils` (`isBlank`, `isNumeric`, `defaultIfBlank`, `abbreviate`, `substringBetween`), `ObjectUtils.defaultIfNull` / `firstNonNull`, `ExceptionUtils.getStackTrace`, `BooleanUtils`, `ArrayUtils`, `Validate.notNull` / `notBlank`. Write `StringUtils.isBlank(s)`, not `s == null || s.trim().isEmpty()`.
 - **`org.apache.commons.collections4`**: `CollectionUtils.isEmpty` / `emptyIfNull` / `union` / `intersection`, `MapUtils.isEmpty` / `getObject`, `ListUtils.partition`, `SetUtils`. Write `CollectionUtils.isEmpty(c)`, not `c == null || c.isEmpty()`.
 - **Guava (`com.google.common.*`)**: `Preconditions.checkArgument` / `checkState`, `ImmutableList` / `ImmutableSet` / `ImmutableMap`, `Lists.partition`, `Maps.uniqueIndex`, `Sets.difference`, `Splitter` / `Joiner`, `Stopwatch`, `Throwables.getRootCause`; multimaps and bimaps when you really need them.
-- **Springboard**: `DefaultObjectMapper` for ad-hoc JSON (failures become `ObjectParserException`; `getInstance()` for `readTree` / node mutation); `Promise.runAsync` / `Promise.all` for virtual-thread fan-out instead of `CompletableFuture.supplyAsync`; `MetricsClient` instead of `Counter.builder(...).register(registry)` scattered through the code; `MDCContext.wrap` for a task handed to your own executor.
+- **Springboard**: `CurrencyUtil` for minor ↔ major money conversion instead of hand-rolled `/ 100.0`; `DefaultObjectMapper` for ad-hoc JSON (failures become `ObjectParserException`; `getInstance()` for `readTree` / node mutation); `Promise.runAsync` / `Promise.all` for virtual-thread fan-out instead of `CompletableFuture.supplyAsync`; `MetricsClient` instead of `Counter.builder(...).register(registry)` scattered through the code; `MDCContext.wrap` for a task handed to your own executor.
 
 Order of preference:
 
