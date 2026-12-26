@@ -37,11 +37,11 @@ The checklist for a new opt-in module such as `springboard-kafka`. `springboard-
 - Unit tests for every class with logic: happy path, edge cases, failure paths.
 - An `ApplicationContextRunner` test for the auto-configuration: beans present, conditions honoured, service beans win.
 - A (de)serialization round-trip test for every wire type.
-- Integration tests that need infrastructure (Redis, Kafka, Postgres) are gated on a system property such as `-Dredis.url=…`, so `./mvnw verify` still passes without it.
+- Integration tests that need infrastructure (Redis, Kafka, Postgres) run it in Testcontainers with `@Testcontainers(disabledWithoutDocker = true)`, so `./mvnw verify` still passes on a machine without Docker. `springboard-jpa`'s `SpringboardJpaIntegrationTest` is the reference. Checks that need a topology Testcontainers can't easily set up (real replication) go in a separate suite, gated on `-Dspringboard.it.local-stack=true` and run against the local Docker stack (`SpringboardJpaLocalStackIntegrationTest`).
 
 ## 5. Docs
 
-- `docs/<name>.md`: what the module brings, how a service uses it, its defaults.
-- One row in the modules table in `README.md` and in `docs/architecture.md`.
-- Mark the module `✅ Done` in `docs/ROADMAP.md` with the date, and append a `docs/DECISIONS.md` entry for any design choice made along the way.
+- `artifacts/<name>.md`: what the module brings, how a service uses it, its defaults.
+- One row in the modules table in `README.md` and in `artifacts/architecture.md`.
+- Mark the module `✅ Done` in `artifacts/ROADMAP.md` with the date, and append a `artifacts/DECISIONS.md` entry for any design choice made along the way.
 - `./mvnw clean install` passes, and a scratch service that adds the module builds and starts.

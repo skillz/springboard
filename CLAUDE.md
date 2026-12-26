@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Springboard: the base framework every service built on it parents on. Detail lives in `docs/`; this file holds only what's needed to work in the repo safely.
+Springboard: the base framework every service built on it parents on. Detail lives in `artifacts/`; this file holds only what's needed to work in the repo safely.
 
 ## Build & verify
 
@@ -22,13 +22,14 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 | `build/pom.xml` | `springboard-build` | Parent of the root and every module: **all version properties, depMgmt, plugins, enforcer, test stack** |
 | `core/` | `springboard-core` | Always on a service's classpath; no web server |
 | `web/` | `springboard-web` | Opt-in HTTP stack (Jetty) |
+| `jpa/` | `springboard-jpa` | Opt-in Postgres persistence (JPA, Flyway, reader routing) |
 
-`core` and `web` parent on `springboard-build`, not on the root: the root depends on `core`, so inheriting from it would be a cycle. Full picture: `docs/architecture.md`.
+Every module (`core`, `web`, `jpa`) parents on `springboard-build`, not on the root: the root depends on `core`, so inheriting from it would be a cycle. Full picture: `artifacts/architecture.md`.
 
 ## Start every session here
 
-- **`docs/ROADMAP.md`**: the build order. Work the first `Next` item unless told otherwise; when something ships, mark it `✅ Done` with the date. Reordering or adding items needs the owner's agreement.
-- **`docs/DECISIONS.md`**: dated log of every architecture decision with the alternatives weighed and the rationale. Read it before changing anything structural, and don't deviate from an `Accepted` entry silently. A new decision is appended at the bottom (next number, today's date); an old entry is never rewritten, only superseded by a new one.
+- **`artifacts/ROADMAP.md`**: the build order. Work the first `Next` item unless told otherwise; when something ships, mark it `✅ Done` with the date. Reordering or adding items needs the owner's agreement.
+- **`artifacts/DECISIONS.md`**: dated log of every architecture decision with the alternatives weighed and the rationale. Read it before changing anything structural, and don't deviate from an `Accepted` entry silently. A new decision is appended at the bottom (next number, today's date); an old entry is never rewritten, only superseded by a new one.
 
 ## Rules for this repo
 
@@ -42,7 +43,7 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 - **Jackson 3 only**: `tools.jackson.*` for types, `com.fasterxml.jackson.annotation.*` for annotations. Never add `com.fasterxml.jackson.core:jackson-databind`. Jackson 3 sorts keys alphabetically; tests compare JSON trees, not strings.
 - Wire types (envelope, DTOs) get a (de)serialization round-trip test.
 - No `private static` methods; `public static` only on utility classes (`Promise`, `DefaultObjectMapper`, `CurrencyUtil`).
-- Changing behaviour a service sees means updating the matching `docs/` page in the same change; a structural choice also gets a `DECISIONS.md` entry, and finished roadmap items are marked `✅ Done`.
+- Changing behaviour a service sees means updating the matching `artifacts/` page in the same change; a structural choice also gets a `DECISIONS.md` entry, and finished roadmap items are marked `✅ Done`.
 
 ## Where things are documented
 
@@ -59,12 +60,13 @@ Everything else: read the matching page before working on the topic.
 
 | Working on... | Read |
 |---|---|
-| A service's pom, `application.yaml`, upgrading, overriding a version | `docs/getting-started.md` |
-| End-to-end usage with imports | `docs/example-service.md` |
-| Exceptions + `ErrorCode`, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `CurrencyUtil`, `MetricsClient`, logging, libraries to reach for | `docs/core.md` |
-| `RequestContext`, request filter, error mapping, projections, OpenAPI | `docs/web.md` |
-| Parent chain, properties, plugins, coverage, package rules, bean wiring | `docs/architecture.md` |
-| Why something is built this way | `docs/DECISIONS.md` |
+| A service's pom, `application.yaml`, upgrading, overriding a version | `artifacts/getting-started.md` |
+| End-to-end usage with imports | `artifacts/example-service.md` |
+| Exceptions + `ErrorCode`, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `CurrencyUtil`, `MetricsClient`, logging, libraries to reach for | `artifacts/core.md` |
+| `RequestContext`, request filter, error mapping, projections, OpenAPI | `artifacts/web.md` |
+| `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA defaults | `artifacts/jpa.md` |
+| Parent chain, properties, plugins, coverage, package rules, bean wiring | `artifacts/architecture.md` |
+| Why something is built this way | `artifacts/DECISIONS.md` |
 
 ## Things that look wrong but aren't
 

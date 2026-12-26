@@ -9,15 +9,17 @@ springboard/
 ├── pom.xml        com.springboard.boot:springboard-parent  packaging pom  — what services parent on; reactor aggregator
 ├── build/pom.xml  com.springboard:springboard-build        packaging pom  — pins, plugins, enforcer, test stack
 ├── core/          com.springboard:springboard-core         jar            — always on a service's classpath
-└── web/           com.springboard:springboard-web          jar            — opt-in HTTP stack
+├── web/           com.springboard:springboard-web          jar            — opt-in HTTP stack
+└── jpa/           com.springboard:springboard-jpa          jar            — opt-in Postgres persistence
 ```
 
 | Module | On the classpath | Contents |
 |---|---|---|
 | `springboard-core` | Always (inherited from the parent) | Log4j 2, actuator + Prometheus, validation, Jackson 3, Lombok, MapStruct, Guava, Apache Commons; error model, envelope, `BaseDto`/`BaseMapper`, MDC propagation, `Promise`, `MetricsClient`, defaults. See [core.md](core.md). |
 | `springboard-web` | When the service declares it | Spring MVC on Jetty, springdoc/Swagger UI, `RequestContext` + request filter, error envelope, response projections. See [web.md](web.md). |
+| `springboard-jpa` | When the service declares it | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults. See [jpa.md](jpa.md). |
 
-Planned modules (not built yet): `springboard-jpa` (JPA + Postgres + Flyway, `BaseEntity`, reader/writer routing), `springboard-mongo`, `springboard-redis` (cache, locks, pub/sub, streams, job queue), `springboard-kafka`, `springboard-http` (`WebClientBuilder`, `ApiClient`). Each follows the [new-module checklist](../.claude/skills/springboard-new-module/SKILL.md).
+Planned modules (not built yet): `springboard-mongo`, `springboard-redis` (cache, locks, pub/sub, streams, job queue), `springboard-kafka`, `springboard-http` (`WebClientBuilder`, `ApiClient`). Each follows the [new-module checklist](../.claude/skills/springboard-new-module/SKILL.md).
 
 ## The parent chain
 
@@ -28,6 +30,7 @@ cashier-service ──parent──▶ springboard-parent ──parent──▶ s
 
 springboard-core ──parent──▶ springboard-build
 springboard-web  ──parent──▶ springboard-build
+springboard-jpa  ──parent──▶ springboard-build
 ```
 
 - **Why the root can't hold code:** a POM used as `<parent>` must be `packaging=pom`, and a pom-packaged project never compiles its `src/`. The code lives in modules.

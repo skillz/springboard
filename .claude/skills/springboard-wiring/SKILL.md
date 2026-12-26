@@ -5,14 +5,15 @@ description: How springboard's shipped components behave and are wired — sprin
 
 # Springboard wiring
 
-The reference lives in `docs/` so people and Claude read the same text. Read the page for the area before changing or using it:
+The reference lives in `artifacts/` so people and Claude read the same text. Read the page for the area before changing or using it:
 
 | Area | Page |
 |---|---|
-| Error model, envelope, DTO/mapper, context headers + MDC, async, JSON, metrics, logging, core defaults, libraries to reach for | [docs/core.md](../../../docs/core.md) |
-| `RequestContext`, request filter and its order, error envelope, projections, OpenAPI, web defaults | [docs/web.md](../../../docs/web.md) |
-| Modules, parent chain, properties, plugins, coverage, packages, bean wiring | [docs/architecture.md](../../../docs/architecture.md) |
-| Why something is the way it is | [docs/DECISIONS.md](../../../docs/DECISIONS.md) |
+| Error model, envelope, DTO/mapper, context headers + MDC, async, JSON, metrics, logging, core defaults, libraries to reach for | [artifacts/core.md](../../../artifacts/core.md) |
+| `RequestContext`, request filter and its order, error envelope, projections, OpenAPI, web defaults | [artifacts/web.md](../../../artifacts/web.md) |
+| `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA/Hikari defaults | [artifacts/jpa.md](../../../artifacts/jpa.md) |
+| Modules, parent chain, properties, plugins, coverage, packages, bean wiring | [artifacts/architecture.md](../../../artifacts/architecture.md) |
+| Why something is the way it is | [artifacts/DECISIONS.md](../../../artifacts/DECISIONS.md) |
 
 Rules that hold everywhere:
 
@@ -21,4 +22,4 @@ Rules that hold everywhere:
 - New failures are `SpringboardException` subclasses carrying their HTTP status; `GlobalExceptionInterceptor` never gets a per-type handler.
 - Header names come from `CustomHeaders`; propagation iterates the enum.
 - Jackson 3 types (`tools.jackson.*`), Jackson 2 annotation package (`com.fasterxml.jackson.annotation.*`).
-- A change in behaviour a service can see updates the matching `docs/` page in the same change.
+- A change in behaviour a service can see updates the matching `artifacts/` page in the same change.

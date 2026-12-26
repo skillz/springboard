@@ -46,6 +46,7 @@
     <module>build</module>
     <module>core</module>
     <module>web</module>
+    <module>jpa</module>
   </modules>
 
   <dependencies>

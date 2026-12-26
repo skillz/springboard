@@ -78,7 +78,7 @@ The short JSON keys are the wire contract.
 
 - `BaseDto<ID>`: `id`, `crat` (createdAt), `upat` (updatedAt), `v` (version). Serializable; null fields omitted.
 - `BaseMapper<Dto, Entity>`: MapStruct contract with `toEntity`, `fromEntity`, and `patch(patch, target)`, which copies only non-null fields (null means "leave unchanged", so a field can't be cleared through it).
-- `BaseEntity` will arrive with `springboard-jpa`.
+- The persistent base class comes with the store module and is named after the store: `BaseJpaEntity<ID>` in `springboard-jpa` ([jpa.md](jpa.md)), `BaseMongoEntity<ID>` in `springboard-mongo` (planned). Both have the same Java fields as `BaseDto` (`id`, `createdAt`, `updatedAt`, `version`), so one `BaseMapper` maps either with no `@Mapping`. A service's persistent classes are `*Entity` in both stores (`WalletEntity extends BaseJpaEntity<Long>`, `LedgerEntity extends BaseMongoEntity<String>`).
 
 ```java
 @Mapper(componentModel = "spring")
