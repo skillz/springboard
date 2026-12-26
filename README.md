@@ -21,16 +21,16 @@ The base framework for Spring Boot services. A service parents on one POM and ge
 </dependencies>
 ```
 
-That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step by step: [docs/getting-started.md](docs/getting-started.md).
+That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step by step: [artifacts/getting-started.md](artifacts/getting-started.md).
 
 ## Modules
 
 | Artifact | How a service gets it | What it brings |
 |---|---|---|
 | `springboard-parent` | `<parent>` | Pins, compiler + Lombok/MapStruct processors, Logback/Tomcat ban, JaCoCo, test stack, and `springboard-core` |
-| `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SpringboardException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `CurrencyUtil`, `MetricsClient`, MDC propagation — [docs/core.md](docs/core.md) |
-| `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [docs/web.md](docs/web.md) |
-| `springboard-jpa` | Version-less dependency | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults — [docs/jpa.md](docs/jpa.md) |
+| `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SpringboardException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `CurrencyUtil`, `MetricsClient`, MDC propagation — [artifacts/core.md](artifacts/core.md) |
+| `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [artifacts/web.md](artifacts/web.md) |
+| `springboard-jpa` | Version-less dependency | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults — [artifacts/jpa.md](artifacts/jpa.md) |
 
 Planned: `springboard-mongo`, `springboard-redis`, `springboard-kafka`, `springboard-http`.
 
@@ -48,13 +48,13 @@ Builds every module, runs the tests, prints coverage per module, and installs th
 
 | Page | Covers |
 |---|---|
-| [docs/getting-started.md](docs/getting-started.md) | Service `pom.xml`, `application.yaml`, upgrading, overriding a version, package layout |
-| [docs/example-service.md](docs/example-service.md) | A complete `cashier-service` feature, with imports |
+| [artifacts/getting-started.md](artifacts/getting-started.md) | Service `pom.xml`, `application.yaml`, upgrading, overriding a version, package layout |
+| [artifacts/example-service.md](artifacts/example-service.md) | A complete `cashier-service` feature, with imports |
 | [service conventions](.claude/skills/springboard-service-conventions/SKILL.md) | Service package layout, class suffixes, layering, envelopes, errors, tests |
 | [coding principles](.claude/skills/springboard-coding-principles/SKILL.md) | OO, SOLID, clean code, scalability and performance checklist |
-| [docs/core.md](docs/core.md) | Error model, envelope, DTOs/mappers, MDC, `Promise`, `MetricsClient`, logging, defaults |
-| [docs/web.md](docs/web.md) | `RequestContext`, request filter, error mapping, projections, OpenAPI |
-| [docs/architecture.md](docs/architecture.md) | Module layout, parent chain, properties and plugins, bean wiring |
+| [artifacts/core.md](artifacts/core.md) | Error model, envelope, DTOs/mappers, MDC, `Promise`, `MetricsClient`, logging, defaults |
+| [artifacts/web.md](artifacts/web.md) | `RequestContext`, request filter, error mapping, projections, OpenAPI |
+| [artifacts/architecture.md](artifacts/architecture.md) | Module layout, parent chain, properties and plugins, bean wiring |
 | [new-module checklist](.claude/skills/springboard-new-module/SKILL.md) | Checklist for a new opt-in module |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Dated decision log: what was chosen, the alternatives, why |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Build order: done, next, blocked |
+| [artifacts/DECISIONS.md](artifacts/DECISIONS.md) | Dated decision log: what was chosen, the alternatives, why |
+| [artifacts/ROADMAP.md](artifacts/ROADMAP.md) | Build order: done, next, blocked |

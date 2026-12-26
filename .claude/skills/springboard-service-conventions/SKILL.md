@@ -36,7 +36,7 @@ banner.txt                        optional startup banner
 db/migration/V<n>__<desc>.sql     Flyway migrations (springboard-jpa)
 ```
 
-Don't add a `log4j2-spring.xml` unless you mean to replace springboard's logging entirely ([core.md](../../../docs/core.md#logging)).
+Don't add a `log4j2-spring.xml` unless you mean to replace springboard's logging entirely ([core.md](../../../artifacts/core.md#logging)).
 
 ## Naming
 
@@ -80,9 +80,9 @@ The class suffix declares the layer, and the package and suffix must agree (a cl
 
 ## Errors
 
-- One `<Service>ErrorCode` enum implementing `ErrorCode`; throw springboard's exceptions or your own `SpringboardException` subclasses with the code and raw args. See [core.md](../../../docs/core.md#error-model--exception).
+- One `<Service>ErrorCode` enum implementing `ErrorCode`; throw springboard's exceptions or your own `SpringboardException` subclasses with the code and raw args. See [core.md](../../../artifacts/core.md#error-model--exception).
 - Never `new NotFoundException("wallet " + id)`: there is no string constructor; pass the code and the args.
-- A service `@RestControllerAdvice` is only for a different response body shape. It is `@Order(Ordered.HIGHEST_PRECEDENCE)`, handles only the service's own types, and never declares `@ExceptionHandler(Exception.class)`. See [web.md](../../../docs/web.md#error-envelope--webinterceptorglobalexceptioninterceptor).
+- A service `@RestControllerAdvice` is only for a different response body shape. It is `@Order(Ordered.HIGHEST_PRECEDENCE)`, handles only the service's own types, and never declares `@ExceptionHandler(Exception.class)`. See [web.md](../../../artifacts/web.md#error-envelope--webinterceptorglobalexceptioninterceptor).
 
 ## Controllers and OpenAPI
 

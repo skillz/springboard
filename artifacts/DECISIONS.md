@@ -132,8 +132,8 @@ Why springboard is built the way it is. Each entry records the decision, the alt
 ## D-018 · 2026-12-21 · Claude guidance as project skills plus docs
 **Status:** Accepted
 
-- **Decision:** Task-shaped guidance (coding principles, service conventions, wiring, new-module checklist) lives in `.claude/skills/<name>/SKILL.md`. Reference material lives in `docs/`, which the wiring skill points to. CLAUDE.md stays short and routes to both.
-- **Alternatives:** Everything inlined in CLAUDE.md; everything in `docs/` only.
+- **Decision:** Task-shaped guidance (coding principles, service conventions, wiring, new-module checklist) lives in `.claude/skills/<name>/SKILL.md`. Reference material lives in `artifacts/`, which the wiring skill points to. CLAUDE.md stays short and routes to both.
+- **Alternatives:** Everything inlined in CLAUDE.md; everything in `artifacts/` only.
 - **Rationale:** Skills load automatically when a task matches and cost nothing otherwise; docs stay readable by people. README and CLAUDE.md stay short.
 
 ## D-019 · 2026-12-21 · Resilience dashboards are Grafana over Prometheus only

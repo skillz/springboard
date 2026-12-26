@@ -25,7 +25,7 @@ import lombok.experimental.SuperBuilder;
  * <p>{@code @MappedSuperclass}: the columns live on each entity's own table. The id is assigned
  * by Postgres ({@code BIGINT GENERATED ALWAYS AS IDENTITY}, or {@code INTEGER} for
  * {@code BaseJpaEntity<Integer>}). Hibernate can't batch inserts with identity ids; bulk inserts
- * go through {@code JdbcClient} instead (see docs/jpa.md).
+ * go through {@code JdbcClient} instead (see artifacts/jpa.md).
  *
  * <p>No {@code equals}/{@code hashCode}: identity-based equality is the safe default for
  * entities whose id is null until they are persisted.
