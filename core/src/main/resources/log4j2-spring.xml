@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Standard Log4j 2 config for Skillz services, shipped in springboard-core.
+
+    Overrides:
+      - Levels: `logging.level.<package>` (or `logging.level.root`) in application.yaml.
+        No logger levels are hardcoded here, so the service's config controls them all.
+      - Layout/appenders: ship your own log4j2-spring.xml in the service's
+        src/main/resources/. It wins on classpath order and replaces this file entirely.
+
+    Profiles:
+      prod | dev : ECS JSON Lines on stdout. High-cardinality fields (X-Req-Id, X-User-Id,
+                   trace_id) stay inside the JSON line; never promote them to log labels.
+      otherwise  : coloured text with [X-Req-Id] [trace_id] [X-User-Id] from MDC.
+
+    Empty MDC slots render as a double dash via %equals (see LOG_PATTERN). Don't use the
+    %X{key:-default} form: Log4j 2 splits at the wrong dash when the key contains hyphens
+    and prints nothing. XML forbids a double dash inside a comment, so don't write one here.
+
+    Async logging (LMAX Disruptor) is switched on in log4j2.component.properties.
+-->
+<Configuration status="WARN">
+
+    <Properties>
+        <Property name="LOG_PATTERN">[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%highlight{%-5p}] [%t] [%equals{%X{X-Req-Id}}{}{--}] [%equals{%X{trace_id}}{}{--}] [%equals{%X{X-User-Id}}{}{--}] %logger{1.} - %m%n%xEx</Property>
+        <Property name="SERVICE_NAME">${spring:spring.application.name:-unknown-service}</Property>
+        <Property name="SERVICE_VERSION">${spring:app.version:-dev}</Property>
+    </Properties>
+
+    <Appenders>
+        <Console name="JsonConsole" target="SYSTEM_OUT">
+            <JsonTemplateLayout eventTemplateUri="classpath:EcsLayout.json">
+                <EventTemplateAdditionalField key="service.name" value="${SERVICE_NAME}"/>
+                <EventTemplateAdditionalField key="service.version" value="${SERVICE_VERSION}"/>
+                <EventTemplateAdditionalField key="trace_id" format="JSON" value='{"$resolver":"mdc","key":"trace_id"}'/>
+                <EventTemplateAdditionalField key="span_id" format="JSON" value='{"$resolver":"mdc","key":"span_id"}'/>
+            </JsonTemplateLayout>
+        </Console>
+
+        <Console name="PrettyConsole" target="SYSTEM_OUT">
+            <PatternLayout pattern="${LOG_PATTERN}" disableAnsi="false"/>
+        </Console>
+    </Appenders>
+
+    <Loggers>
+        <SpringProfile name="prod | dev">
+            <Root level="INFO">
+                <AppenderRef ref="JsonConsole"/>
+            </Root>
+        </SpringProfile>
+        <SpringProfile name="!prod &amp; !dev">
+            <Root level="INFO">
+                <AppenderRef ref="PrettyConsole"/>
+            </Root>
+        </SpringProfile>
+    </Loggers>
+</Configuration>

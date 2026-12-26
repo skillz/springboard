@@ -1,0 +1,22 @@
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+out/
+
+# Spring Boot
+*.log
+application-*-local.properties
+application-*-local.yml
+
+### VS Code ###
+.vscode/
+
+# macOS
+.DS_Store

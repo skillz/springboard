@@ -1,0 +1,24 @@
+---
+name: springboard-wiring
+description: How springboard's shipped components behave and are wired — springboard-core (SkillzException, ErrorCode, GlobalErrorCode, ValidationException/ForbiddenException/NotFoundException/ObjectParserException, BaseRequest/BaseResponse/Response/Pagination envelope and its wire keys, BaseDto/BaseMapper, CustomHeaders, MDCContext, MdcSchedulingTaskDecorator, Promise, virtualThreadExecutor, DefaultObjectMapper, MetricsClient, log4j2 config and MDC pattern, property defaults), springboard-web (RequestContext, RequestInterceptor and filter order, client IP from Forwarded, GlobalExceptionInterceptor error mapping, response projections, OpenAPI/Swagger UI and OpenApiConfig, APIEndpointLogger, web defaults), and the build (springboard-build parent chain, version properties, dependencyManagement, compiler/enforcer/JaCoCo plugins, auto-configuration and EnvironmentPostProcessor registration). Use when changing or debugging any springboard class, using these components from a service, or working out why a service isn't picking up a springboard bean, property or behaviour.
+---
+
+# Springboard wiring
+
+The reference lives in `docs/` so people and Claude read the same text. Read the page for the area before changing or using it:
+
+| Area | Page |
+|---|---|
+| Error model, envelope, DTO/mapper, context headers + MDC, async, JSON, metrics, logging, core defaults, libraries to reach for | [docs/core.md](../../../docs/core.md) |
+| `RequestContext`, request filter and its order, error envelope, projections, OpenAPI, web defaults | [docs/web.md](../../../docs/web.md) |
+| Modules, parent chain, properties, plugins, coverage, packages, bean wiring | [docs/architecture.md](../../../docs/architecture.md) |
+| Why something is the way it is | [docs/DECISIONS.md](../../../docs/DECISIONS.md) |
+
+Rules that hold everywhere:
+
+- Beans are `@Bean` methods in a module's `@AutoConfiguration`, listed in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. No `@ComponentScan`, no `@Component` on library classes.
+- Service-overridable beans are `@ConditionalOnMissingBean`; property defaults come from the module's `*DefaultsEnvironmentPostProcessor` at the lowest precedence, so a service's `application.yaml` always wins.
+- New failures are `SkillzException` subclasses carrying their HTTP status; `GlobalExceptionInterceptor` never gets a per-type handler.
+- Header names come from `CustomHeaders`; propagation iterates the enum.
+- Jackson 3 types (`tools.jackson.*`), Jackson 2 annotation package (`com.fasterxml.jackson.annotation.*`).
+- A change in behaviour a service can see updates the matching `docs/` page in the same change.

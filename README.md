@@ -1,2 +1,59 @@
-# springboard
-Springboard
+# Springboard
+
+The base framework for Skillz Spring Boot services. A service parents on one POM and gets a standard stack (Java 25, Spring Boot 4, Log4j 2, Jetty, Jackson 3, Lombok, MapStruct), the shared error model and request/response envelope, MDC propagation, metrics and build rules. Everything else is opt-in, one module at a time. A single version bump moves the whole fleet.
+
+## Use it
+
+```xml
+<parent>
+  <groupId>com.skillz.boot</groupId>
+  <artifactId>springboard</artifactId>
+  <version>1.0.0</version>
+  <relativePath/>
+</parent>
+
+<dependencies>
+  <!-- only for services that serve HTTP -->
+  <dependency>
+    <groupId>com.skillz.boot</groupId>
+    <artifactId>springboard-web</artifactId>
+  </dependency>
+</dependencies>
+```
+
+That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step by step: [docs/getting-started.md](docs/getting-started.md).
+
+## Modules
+
+| Artifact | How a service gets it | What it brings |
+|---|---|---|
+| `springboard` | `<parent>` | Pins, compiler + Lombok/MapStruct processors, Logback/Tomcat ban, JaCoCo, test stack, and `springboard-core` |
+| `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SkillzException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `MetricsClient`, MDC propagation — [docs/core.md](docs/core.md) |
+| `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [docs/web.md](docs/web.md) |
+
+Planned: `springboard-jpa`, `springboard-mongo`, `springboard-redis`, `springboard-kafka`, `springboard-http`.
+
+## Develop
+
+Requires JDK 25.
+
+```bash
+./mvnw clean install
+```
+
+Builds every module, runs the tests, prints coverage per module, and installs the artifacts to `~/.m2` so local services resolve them.
+
+## Documentation
+
+| Page | Covers |
+|---|---|
+| [docs/getting-started.md](docs/getting-started.md) | Service `pom.xml`, `application.yaml`, upgrading, overriding a version, package layout |
+| [docs/example-service.md](docs/example-service.md) | A complete `cashier-service` feature, with imports |
+| [service conventions](.claude/skills/springboard-service-conventions/SKILL.md) | Service package layout, class suffixes, layering, envelopes, errors, tests |
+| [coding principles](.claude/skills/springboard-coding-principles/SKILL.md) | OO, SOLID, clean code, scalability and performance checklist |
+| [docs/core.md](docs/core.md) | Error model, envelope, DTOs/mappers, MDC, `Promise`, `MetricsClient`, logging, defaults |
+| [docs/web.md](docs/web.md) | `RequestContext`, request filter, error mapping, projections, OpenAPI |
+| [docs/architecture.md](docs/architecture.md) | Module layout, parent chain, properties and plugins, bean wiring |
+| [new-module checklist](.claude/skills/springboard-new-module/SKILL.md) | Checklist for a new opt-in module |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Dated decision log: what was chosen, the alternatives, why |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Build order: done, next, blocked |

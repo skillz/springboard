@@ -1,0 +1,190 @@
+package com.springboard.web.interceptor;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+import com.springboard.context.CustomHeaders;
+import com.springboard.utils.IdGenerator;
+import com.springboard.web.context.RequestContext;
+
+import jakarta.servlet.FilterChain;
+
+class RequestInterceptorTest {
+
+	private final RequestContext requestContext = new RequestContext();
+	private final IdGenerator idGenerator = mock(IdGenerator.class);
+	private final RequestInterceptor interceptor = new RequestInterceptor(requestContext, idGenerator);
+
+	@BeforeEach
+	void setUp() {
+		when(idGenerator.generateRandomUUID()).thenReturn("minted-id");
+	}
+
+	private MockHttpServletResponse run(MockHttpServletRequest request) throws Exception {
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		interceptor.doFilter(request, response, new MockFilterChain());
+		return response;
+	}
+
+	private String resolveIp(MockHttpServletRequest request) throws Exception {
+		run(request);
+		return requestContext.getIpAddress();
+	}
+
+	@Test
+	void requestId_mintedWhenAbsent_andEchoed() throws Exception {
+		MockHttpServletResponse response = run(new MockHttpServletRequest());
+
+		assertThat(requestContext.getRequestId()).isEqualTo("minted-id");
+		assertThat(response.getHeader("X-Req-Id")).isEqualTo("minted-id");
+	}
+
+	@Test
+	void requestId_callerValueKept() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("X-Req-Id", "from-gateway");
+
+		MockHttpServletResponse response = run(request);
+
+		assertThat(requestContext.getRequestId()).isEqualTo("from-gateway");
+		assertThat(response.getHeader("X-Req-Id")).isEqualTo("from-gateway");
+	}
+
+	@Test
+	void userId_parsedWhenNumeric_nullOtherwise() throws Exception {
+		MockHttpServletRequest numeric = new MockHttpServletRequest();
+		numeric.addHeader("X-User-Id", "42");
+		run(numeric);
+		assertThat(requestContext.getUserId()).isEqualTo(42L);
+
+		MockHttpServletRequest garbage = new MockHttpServletRequest();
+		garbage.addHeader("X-User-Id", "not-a-number");
+		run(garbage);
+		assertThat(requestContext.getUserId()).isNull();
+	}
+
+	@Test
+	void tenantId_parsedWhenNumeric_nullOtherwise() throws Exception {
+		MockHttpServletRequest numeric = new MockHttpServletRequest();
+		numeric.addHeader("X-Tenant-Id", "7");
+		run(numeric);
+		assertThat(requestContext.getTenantId()).isEqualTo(7L);
+
+		MockHttpServletRequest garbage = new MockHttpServletRequest();
+		garbage.addHeader("X-Tenant-Id", "acme");
+		run(garbage);
+		assertThat(requestContext.getTenantId()).isNull();
+
+		run(new MockHttpServletRequest());
+		assertThat(requestContext.getTenantId()).isNull();
+	}
+
+	@Test
+	void idempotencyKey_trimmed_blankReadsNull() throws Exception {
+		MockHttpServletRequest withKey = new MockHttpServletRequest();
+		withKey.addHeader("X-Idempotency-Key", "  key-1 ");
+		run(withKey);
+		assertThat(requestContext.getIdempotencyKey()).isEqualTo("key-1");
+
+		MockHttpServletRequest blank = new MockHttpServletRequest();
+		blank.addHeader("X-Idempotency-Key", "   ");
+		run(blank);
+		assertThat(requestContext.getIdempotencyKey()).isNull();
+	}
+
+	@Test
+	void forwardedFor_winsOverXForwardedForAndRemoteAddr() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("Forwarded", "for=203.0.113.4;host=api.example.com;proto=https");
+		request.addHeader("X-Forwarded-For", "10.0.0.9");
+		request.setRemoteAddr("10.0.0.9");
+
+		assertThat(resolveIp(request)).isEqualTo("203.0.113.4");
+	}
+
+	@Test
+	void remoteAddr_isTheFallback() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.setRemoteAddr("198.51.100.7");
+
+		assertThat(resolveIp(request)).isEqualTo("198.51.100.7");
+	}
+
+	@Test
+	void forwardedFor_stripsIpv4Port_andIpv6Brackets() throws Exception {
+		MockHttpServletRequest ipv4 = new MockHttpServletRequest();
+		ipv4.addHeader("Forwarded", "for=\"192.0.2.60:8080\";proto=https");
+		assertThat(resolveIp(ipv4)).isEqualTo("192.0.2.60");
+
+		MockHttpServletRequest ipv6 = new MockHttpServletRequest();
+		ipv6.addHeader("Forwarded", "for=\"[2001:db8:cafe::17]:4711\"");
+		assertThat(resolveIp(ipv6)).isEqualTo("2001:db8:cafe::17");
+	}
+
+	@Test
+	void forwardedFor_firstHopWins_obfuscatedFallsBack() throws Exception {
+		MockHttpServletRequest multiHop = new MockHttpServletRequest();
+		multiHop.addHeader("Forwarded", "for=203.0.113.4, for=10.0.0.1");
+		assertThat(resolveIp(multiHop)).isEqualTo("203.0.113.4");
+
+		MockHttpServletRequest hidden = new MockHttpServletRequest();
+		hidden.addHeader("Forwarded", "for=_hidden;proto=https");
+		hidden.setRemoteAddr("198.51.100.7");
+		assertThat(resolveIp(hidden)).isEqualTo("198.51.100.7");
+	}
+
+	@Test
+	void contextHeaders_capturedCaseInsensitively_andMirroredIntoMdcDuringRequest() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("X-User-Id", "42");
+		request.addHeader("x-tenant-id", "7");
+		request.addHeader("x-platform", "ios");
+		request.addHeader("x-device-id", "device-1");
+		request.addHeader("x-country-code", "US");
+		request.addHeader("x-city", "San Francisco");
+		request.addHeader("x-app-version", " ");
+		Map<String, String> mdcDuringRequest = new HashMap<>();
+		FilterChain capturing = (req, res) -> mdcDuringRequest.putAll(MDC.getCopyOfContextMap());
+
+		interceptor.doFilter(request, new MockHttpServletResponse(), capturing);
+
+		assertThat(requestContext.getPlatform()).isEqualTo("ios");
+		assertThat(requestContext.getDeviceId()).isEqualTo("device-1");
+		assertThat(requestContext.getCountryCode()).isEqualTo("US");
+		assertThat(requestContext.getCity()).isEqualTo("San Francisco");
+		assertThat(requestContext.getAppVersion()).isNull();
+		assertThat(requestContext.getRegion()).isNull();
+		assertThat(mdcDuringRequest)
+				.containsEntry(CustomHeaders.REQUEST_ID_HEADER.getKey(), "minted-id")
+				.containsEntry(CustomHeaders.USER_ID_HEADER.getKey(), "42")
+				.containsEntry(CustomHeaders.TENANT_ID_HEADER.getKey(), "7")
+				.containsEntry(CustomHeaders.PLATFORM_HEADER.getKey(), "ios")
+				.containsEntry(CustomHeaders.COUNTRY_CODE_HEADER.getKey(), "US")
+				.doesNotContainKey(CustomHeaders.APP_VERSION_HEADER.getKey());
+	}
+
+	@Test
+	void mdcIsClearedAfterRequest_evenWhenChainThrows() throws Exception {
+		FilterChain failing = (req, res) -> {
+			throw new IllegalStateException("boom");
+		};
+		try {
+			interceptor.doFilter(new MockHttpServletRequest(), new MockHttpServletResponse(), failing);
+		} catch (IllegalStateException expected) {
+			// the container sees it; MDC must still be clean
+		}
+
+		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+}
