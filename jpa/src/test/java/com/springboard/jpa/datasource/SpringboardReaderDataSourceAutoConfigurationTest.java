@@ -36,6 +36,43 @@ class SpringboardReaderDataSourceAutoConfigurationTest {
 	}
 
 	@Test
+	void withEmptyReaderUrl_springBootsDataSourceIsUntouched() {
+		runner.withPropertyValues("springboard.datasource.reader.url=").run(context -> {
+			assertThat(context).hasNotFailed().doesNotHaveBean("writerDataSource").doesNotHaveBean("readerDataSource");
+			assertThat(context.getBean(DataSource.class)).isInstanceOf(HikariDataSource.class);
+		});
+	}
+
+	@Test
+	void withWhitespaceReaderUrl_springBootsDataSourceIsUntouched() {
+		runner.withPropertyValues("springboard.datasource.reader.url=   ").run(context -> {
+			assertThat(context).hasNotFailed().doesNotHaveBean("readerDataSource");
+			assertThat(context.getBean(DataSource.class)).isInstanceOf(HikariDataSource.class);
+		});
+	}
+
+	@Test
+	void withUnsetPlaceholderReaderUrl_springBootsDataSourceIsUntouched() {
+		runner.withPropertyValues("springboard.datasource.reader.url=${SPRINGBOARD_TEST_UNSET_READER_URL:}")
+				.run(context -> {
+					assertThat(context).hasNotFailed().doesNotHaveBean("readerDataSource");
+					assertThat(context.getBean(DataSource.class)).isInstanceOf(HikariDataSource.class);
+				});
+	}
+
+	@Test
+	void withPlaceholderReaderUrl_routesWhenTheVariableIsSet() {
+		runner.withPropertyValues(
+				"springboard.test.reader-url=jdbc:postgresql://reader.internal:5432/app",
+				"springboard.datasource.reader.url=${springboard.test.reader-url:}")
+				.run(context -> {
+					assertThat(context.getBean(DataSource.class)).isInstanceOf(LazyConnectionDataSourceProxy.class);
+					assertThat(context.getBean("readerDataSource", HikariDataSource.class).getJdbcUrl())
+							.isEqualTo("jdbc:postgresql://reader.internal:5432/app");
+				});
+	}
+
+	@Test
 	void withReaderUrl_primaryDataSourceRoutesBetweenWriterAndReader() {
 		runner.withPropertyValues("springboard.datasource.reader.url=jdbc:postgresql://reader.internal:5432/app")
 				.run(context -> {

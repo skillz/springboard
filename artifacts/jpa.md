@@ -93,7 +93,7 @@ public class WalletDao {
 
 ## Reader/writer routing — `com.springboard.jpa.datasource`
 
-Off by default. Setting a reader URL turns it on:
+Off by default. Setting a reader URL turns it on; a blank one (`url: ${DB_READER_URL:}` with the variable unset) leaves it off:
 
 ```yaml
 springboard:
@@ -109,6 +109,42 @@ springboard:
 - A service that declares its own `DataSource` bean turns routing off.
 - **Spring Data's own read methods (`findById`, `findAll`, `count`, …) are `readOnly` transactions.** Called outside a service transaction, they read the replica. To read your own write before the replica catches up, call them inside a read-write `@Transactional` service method.
 - How it works: an `AbstractRoutingDataSource` keyed on the transaction's read-only flag, behind a `LazyConnectionDataSourceProxy` that defers fetching the physical connection until the first statement, when the flag is known.
+
+### Environments without a replica
+
+Leave the reader URL unset there (a QA database with no replica, say). Routing is then off, Spring Boot builds its usual single pool, and every query, `readOnly` or not, runs on the primary. Nothing in the code changes. `@Transactional(readOnly = true)` keeps its meaning: Hibernate doesn't flush, and the transaction runs read-only on the primary, so a write in it is rejected (`cannot execute … in a read-only transaction`) just as a replica would reject it.
+
+- One `application.yaml` can serve both kinds of environment: `url: ${DB_READER_URL:}` turns routing on where `DB_READER_URL` is set and leaves it off where it isn't, because a blank reader URL counts as unset. A profile file (`application-prod.yaml`) or the `SPRINGBOARD_DATASOURCE_READER_URL` environment variable works too.
+- Don't point the reader URL at the primary to "keep the config the same": it works, but opens a second pool against the same database.
+
+### AWS Aurora and RDS
+
+An Aurora cluster has two endpoints. The writer goes in `spring.datasource.url`, the reader in `springboard.datasource.reader.url`:
+
+| Endpoint | Host | Use |
+|---|---|---|
+| Cluster (writer) | `<cluster>.cluster-<id>.<region>.rds.amazonaws.com` | `spring.datasource.url` |
+| Reader | `<cluster>.cluster-ro-<id>.<region>.rds.amazonaws.com` | `springboard.datasource.reader.url` |
+
+```yaml
+# application-prod.yaml
+spring:
+  datasource:
+    url: jdbc:postgresql://wallet.cluster-c1a2b3.us-east-1.rds.amazonaws.com:5432/wallet?reWriteBatchedInserts=true
+    username: wallet
+    password: ${DB_PASSWORD}
+springboard:
+  datasource:
+    reader:
+      url: jdbc:postgresql://wallet.cluster-ro-c1a2b3.us-east-1.rds.amazonaws.com:5432/wallet?reWriteBatchedInserts=true
+      # username / password: the same cluster users, so they default to spring.datasource.*
+```
+
+- Use the two cluster endpoints, not instance endpoints (`<instance>.<id>.<region>…`). An instance endpoint stays on one instance, so after a failover it points at the wrong one; the cluster endpoints follow the roles.
+- The reader endpoint spreads **connections**, not queries: it's DNS that answers with one replica per lookup. Each pooled connection stays on the replica it opened against until `max-lifetime` (30 min) retires it, so a newly added replica takes traffic gradually.
+- The JVM caches DNS answers for 30 s by default (`networkaddress.cache.ttl`). Leave it there or lower, or a new connection may go to an instance that has changed role.
+- An Aurora cluster with no replicas sends its reader endpoint to the writer, so the same config also works on a single-instance QA cluster (at the cost of a second pool against the same instance).
+- RDS Postgres (not Aurora) has no reader endpoint: each read replica has its own. With one replica, use its endpoint as the reader URL; with several, put RDS Proxy (which has a read-only endpoint) or your own DNS in front of them.
 
 ### When the reader is unavailable
 

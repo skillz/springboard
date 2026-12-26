@@ -9,7 +9,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
@@ -17,13 +16,14 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 
 import com.zaxxer.hikari.HikariDataSource;
 
 /**
- * Reader/writer routing, on only when {@code springboard.datasource.reader.url} is set and the
+ * Reader/writer routing, on only when {@code springboard.datasource.reader.url} is set (and not blank) and the
  * service declares no {@code DataSource} of its own; otherwise Spring Boot's datasource is left untouched.
  *
  * <p>Builds the writer pool as Spring Boot would ({@code JdbcConnectionDetails} if a bean exists, else
@@ -34,7 +34,7 @@ import com.zaxxer.hikari.HikariDataSource;
 @AutoConfiguration(before = DataSourceAutoConfiguration.class)
 @ConditionalOnClass(HikariDataSource.class)
 @ConditionalOnMissingBean(DataSource.class)
-@ConditionalOnProperty(prefix = ReaderDataSourceConfig.PREFIX, name = "url")
+@Conditional(OnReaderUrlCondition.class)
 @EnableConfigurationProperties({ DataSourceProperties.class, ReaderDataSourceConfig.class })
 public class SpringboardReaderDataSourceAutoConfiguration {
 

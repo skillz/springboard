@@ -33,7 +33,7 @@ springboard:
       url: jdbc:postgresql://localhost:5433/springboard?reWriteBatchedInserts=true
 ```
 
-Leave out `springboard.datasource.reader` and every query goes to the primary.
+Leave out `springboard.datasource.reader` and every query goes to the primary, as in an environment with no replica. `url: ${DB_READER_URL:}` keeps one config for both: a blank reader URL leaves routing off. On AWS Aurora, the writer URL is the cluster endpoint and the reader URL is the `cluster-ro` endpoint; [jpa.md](jpa.md#aws-aurora-and-rds) has the details.
 
 ## Error code and exception
 
