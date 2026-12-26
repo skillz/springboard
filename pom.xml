@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <!--
+      The pom every springboard service parents on:
+
+        <parent>
+          <groupId>com.springboard.boot</groupId>
+          <artifactId>springboard-parent</artifactId>
+          <version>…</version>
+          <relativePath/>
+        </parent>
+
+      That alone brings springboard-core (declared under <dependencies> below, so it is
+      inherited), the test stack, every version pin and the build rules. Opt-in features
+      (springboard-web, …) are added as version-less dependencies.
+
+      This pom is also the reactor aggregator for the springboard repository.
+  -->
+  <parent>
+    <groupId>com.springboard</groupId>
+    <artifactId>springboard-build</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <relativePath>build/pom.xml</relativePath>
+  </parent>
+
+  <groupId>com.springboard.boot</groupId>
+  <artifactId>springboard-parent</artifactId>
+  <packaging>pom</packaging>
+  <name>Springboard</name>
+  <description>
+    Parent POM for services built on springboard. Parenting on it is the whole setup: it brings
+    springboard-core (Log4j 2, actuator + Prometheus, validation, Jackson, Lombok,
+    MapStruct, Guava, Apache Commons, the error model, request/response envelope and MDC
+    propagation) and the test stack, pins Java, Spring Boot and every shared dependency
+    version, wires the compiler with the Lombok + MapStruct annotation processors, and
+    fails the build if Logback or Tomcat reach the classpath. Optional infrastructure
+    (springboard-web, and the persistence, cache, messaging and HTTP-client modules) is
+    added as a version-less dependency. A single version bump here moves the entire fleet.
+  </description>
+
+  <modules>
+    <module>build</module>
+    <module>core</module>
+    <module>web</module>
+  </modules>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.springboard</groupId>
+      <artifactId>springboard-core</artifactId>
+    </dependency>
+  </dependencies>
+
+</project>

@@ -1,0 +1,2 @@
+com.springboard.web.SpringboardWebAutoConfiguration
+com.springboard.web.openapi.SpringboardOpenApiAutoConfiguration
