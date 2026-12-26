@@ -138,6 +138,14 @@ class SpringboardWebIntegrationTest {
 	}
 
 	@Test
+	void pageLargerThanTheMaximum_is400() throws Exception {
+		HttpResponse<String> response = post("/test/items", "{\"b\":{\"name\":\"ball\"},\"l\":500}");
+
+		assertThat(response.statusCode()).isEqualTo(400);
+		assertThat(json(response).get("m").asString()).isEqualTo("limit: must be less than or equal to 100");
+	}
+
+	@Test
 	void malformedJson_is400() throws Exception {
 		HttpResponse<String> response = post("/test/items", "{not json");
 
