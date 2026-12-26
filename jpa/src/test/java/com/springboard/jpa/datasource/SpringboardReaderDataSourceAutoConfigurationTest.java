@@ -3,8 +3,20 @@ package com.springboard.jpa.datasource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
 import javax.sql.DataSource;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.apache.logging.log4j.core.config.Property;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
@@ -25,7 +37,9 @@ class SpringboardReaderDataSourceAutoConfigurationTest {
 					"spring.datasource.password=secret",
 					"spring.datasource.hikari.maximum-pool-size=20",
 					"spring.datasource.hikari.keepalive-time=120000",
-					"spring.datasource.hikari.data-source-properties.reWriteBatchedInserts=true");
+					"spring.datasource.hikari.data-source-properties.reWriteBatchedInserts=true",
+					// The hosts don't exist: start the reader pool without the one-off startup check.
+					"springboard.datasource.reader.hikari.initialization-fail-timeout=-1");
 
 	@Test
 	void withoutReaderUrl_springBootsDataSourceIsUntouched() {
@@ -102,20 +116,73 @@ class SpringboardReaderDataSourceAutoConfigurationTest {
 	}
 
 	@Test
-	void reader_keepsHikariDefaults_whenWriterPoolSizeIsUnset() {
+	void reader_getsHikariDefaults_whenWriterPoolSizeIsUnset() {
 		new ApplicationContextRunner()
 				.withConfiguration(AutoConfigurations.of(
 						SpringboardReaderDataSourceAutoConfiguration.class, DataSourceAutoConfiguration.class))
 				.withPropertyValues(
 						"spring.datasource.url=jdbc:postgresql://writer.internal:5432/app",
-						"springboard.datasource.reader.url=jdbc:postgresql://reader.internal:5432/app")
+						"springboard.datasource.reader.url=jdbc:postgresql://reader.internal:5432/app",
+						"springboard.datasource.reader.hikari.initialization-fail-timeout=-1")
 				.run(context -> {
 					assertThat(context).hasNotFailed();
 					HikariDataSource reader = context.getBean("readerDataSource", HikariDataSource.class);
-					HikariDataSource writer = context.getBean("writerDataSource", HikariDataSource.class);
-					assertThat(reader.getMaximumPoolSize()).isEqualTo(writer.getMaximumPoolSize());
-					assertThat(reader.getMinimumIdle()).isEqualTo(writer.getMinimumIdle());
+					assertThat(reader.getMaximumPoolSize()).isEqualTo(10);
+					assertThat(reader.getMinimumIdle()).isEqualTo(10);
 				});
+	}
+
+	@Test
+	void reader_inheritsTheWritersConnectionBehaviour_notJustPoolSizes() {
+		runner.withPropertyValues(
+				"springboard.datasource.reader.url=jdbc:postgresql://reader.internal:5432/app",
+				"spring.datasource.hikari.auto-commit=false",
+				"spring.datasource.hikari.transaction-isolation=TRANSACTION_REPEATABLE_READ",
+				"spring.datasource.hikari.schema=wallet",
+				"spring.datasource.hikari.connection-init-sql=SET statement_timeout = 5000",
+				"spring.datasource.hikari.isolate-internal-queries=true")
+				.run(context -> {
+					HikariDataSource reader = context.getBean("readerDataSource", HikariDataSource.class);
+					assertThat(reader.isAutoCommit()).isFalse();
+					assertThat(reader.getTransactionIsolation()).isEqualTo("TRANSACTION_REPEATABLE_READ");
+					assertThat(reader.getSchema()).isEqualTo("wallet");
+					assertThat(reader.getConnectionInitSql()).isEqualTo("SET statement_timeout = 5000");
+					assertThat(reader.isIsolateInternalQueries()).isTrue();
+				});
+	}
+
+	@Test
+	void unreachableReaderAtStartup_logsAWarning_andTheAppStillStarts() {
+		List<String> warnings = new CopyOnWriteArrayList<>();
+		String loggerName = SpringboardReaderDataSourceAutoConfiguration.class.getName();
+		LoggerContext logging = (LoggerContext) LogManager.getContext(false);
+		AbstractAppender capture = new AbstractAppender("capture", null, null, true, Property.EMPTY_ARRAY) {
+			@Override
+			public void append(LogEvent event) {
+				warnings.add(event.getMessage().getFormattedMessage());
+			}
+		};
+		capture.start();
+		LoggerConfig loggerConfig = new LoggerConfig(loggerName, Level.WARN, false);
+		loggerConfig.addAppender(capture, Level.WARN, null);
+		logging.getConfiguration().addLogger(loggerName, loggerConfig);
+		logging.updateLoggers();
+		try {
+			runner.withPropertyValues(
+					"springboard.datasource.reader.url=jdbc:postgresql://reader.invalid:5432/app",
+					"springboard.datasource.reader.hikari.initialization-fail-timeout=1")
+					.run(context -> {
+						assertThat(context).hasNotFailed();
+						HikariDataSource reader = context.getBean("readerDataSource", HikariDataSource.class);
+						assertThat(reader.getHikariPoolMXBean()).as("reader pool started at startup").isNotNull();
+						Awaitility.await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(warnings)
+								.anyMatch(message -> message.startsWith("Reader database unreachable at startup")));
+					});
+		} finally {
+			logging.getConfiguration().removeLogger(loggerName);
+			logging.updateLoggers();
+			capture.stop();
+		}
 	}
 
 	@Test

@@ -1,9 +1,8 @@
 package com.springboard.jpa.datasource;
 
-import java.util.Properties;
-
 import javax.sql.DataSource;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -11,6 +10,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
@@ -18,19 +19,26 @@ import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy;
 
+
+import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.pool.HikariPool;
+
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Reader/writer routing, on only when {@code springboard.datasource.reader.url} is set (and not blank) and the
  * service declares no {@code DataSource} of its own; otherwise Spring Boot's datasource is left untouched.
  *
  * <p>Builds the writer pool as Spring Boot would ({@code JdbcConnectionDetails} if a bean exists, else
- * {@code spring.datasource.*}, plus {@code spring.datasource.hikari.*}), a reader pool that inherits the writer's credentials and
- * pool settings, and a primary {@code dataSource} that routes read-only transactions to the reader.
+ * {@code spring.datasource.*}, plus {@code spring.datasource.hikari.*}), a reader pool with the writer's credentials and
+ * Hikari settings, and a primary {@code dataSource} that routes read-only transactions to the reader.
  * Flyway and every read-write transaction use the writer.
  */
+@Slf4j
 @AutoConfiguration(before = DataSourceAutoConfiguration.class)
 @ConditionalOnClass(HikariDataSource.class)
 @ConditionalOnMissingBean(DataSource.class)
@@ -59,36 +67,41 @@ public class SpringboardReaderDataSourceAutoConfiguration {
 		return builder.type(HikariDataSource.class).build();
 	}
 
-	/** Copies the writer's settings first; {@code springboard.datasource.reader.hikari.*} is bound on top. */
+	/**
+	 * The reader pool: the same {@code spring.datasource.hikari.*} settings as the writer (auto-commit,
+	 * isolation, schema, init SQL, timeouts, pool size, driver properties, …), then
+	 * {@code springboard.datasource.reader.hikari.*} on top. Credentials and driver default to the
+	 * writer's. Bound into its own config rather than copied from the writer pool, so the reader's
+	 * driver properties never leak into the writer's.
+	 *
+	 * <p>Started here, at startup, so a wrong URL or password shows in the startup log and no read
+	 * waits on a lazy pool start. If the reader is unreachable then, the app still starts: the pool
+	 * is started without a connection and keeps retrying, and reads fail until the reader is back.
+	 */
 	@Bean
-	@ConfigurationProperties(ReaderDataSourceConfig.PREFIX + ".hikari")
 	public HikariDataSource readerDataSource(@Qualifier("writerDataSource") HikariDataSource writer,
-			ReaderDataSourceConfig config) {
-		HikariDataSource reader = new HikariDataSource();
+			ReaderDataSourceConfig config, Environment environment) {
+		HikariConfig reader = new HikariConfig();
+		Binder binder = Binder.get(environment);
+		binder.bind("spring.datasource.hikari", Bindable.ofInstance(reader));
+		binder.bind(ReaderDataSourceConfig.PREFIX + ".hikari", Bindable.ofInstance(reader));
 		reader.setJdbcUrl(config.getUrl());
 		reader.setUsername(config.getUsername() != null ? config.getUsername() : writer.getUsername());
 		reader.setPassword(config.getPassword() != null ? config.getPassword() : writer.getPassword());
 		if (writer.getDriverClassName() != null) {
 			reader.setDriverClassName(writer.getDriverClassName());
 		}
-		reader.setPoolName(READER_POOL_NAME);
-		// Hikari keeps -1 for an unset pool size until the pool starts; copy only what the writer set.
-		if (writer.getMaximumPoolSize() > 0) {
-			reader.setMaximumPoolSize(writer.getMaximumPoolSize());
+		if (reader.getPoolName() == null || reader.getPoolName().equals(writer.getPoolName())) {
+			reader.setPoolName(READER_POOL_NAME);
 		}
-		if (writer.getMinimumIdle() >= 0) {
-			reader.setMinimumIdle(writer.getMinimumIdle());
+		try {
+			return new HikariDataSource(reader);
+		} catch (HikariPool.PoolInitializationException e) {
+			log.warn("Reader database unreachable at startup ({}); starting anyway, reads fail until it is reachable: {}",
+					config.getUrl(), ExceptionUtils.getRootCauseMessage(e));
+			reader.setInitializationFailTimeout(-1);
+			return new HikariDataSource(reader);
 		}
-		reader.setConnectionTimeout(writer.getConnectionTimeout());
-		reader.setValidationTimeout(writer.getValidationTimeout());
-		reader.setIdleTimeout(writer.getIdleTimeout());
-		reader.setMaxLifetime(writer.getMaxLifetime());
-		reader.setKeepaliveTime(writer.getKeepaliveTime());
-		reader.setLeakDetectionThreshold(writer.getLeakDetectionThreshold());
-		Properties driverProperties = new Properties();
-		driverProperties.putAll(writer.getDataSourceProperties());
-		reader.setDataSourceProperties(driverProperties);
-		return reader;
 	}
 
 	@Bean
