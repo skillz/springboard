@@ -1,19 +1,16 @@
 package com.springboard.config;
 
-import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
+import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration;
 import org.springframework.boot.task.SimpleAsyncTaskSchedulerCustomizer;
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableAsync;
-import org.springframework.scheduling.concurrent.ConcurrentTaskExecutor;
 
-import com.springboard.context.MDCContext;
 import com.springboard.context.MdcSchedulingTaskDecorator;
+import com.springboard.context.MdcTaskDecorator;
 import com.springboard.metrics.MetricsClient;
 import com.springboard.utils.IdGenerator;
 
@@ -45,13 +42,38 @@ public class SpringboardCoreAutoConfiguration {
 		return new MetricsClient(meterRegistry);
 	}
 
-	/** Target for {@code @Async("virtualThreadExecutor")}: a virtual thread per task, carrying the caller's MDC. */
-	@Bean(name = "virtualThreadExecutor")
-	@ConditionalOnMissingBean(name = "virtualThreadExecutor")
-	public Executor virtualThreadExecutor() {
-		ExecutorService executor = Executors.newThreadPerTaskExecutor(
-				Thread.ofVirtual().name("virtual-thread").factory());
-		return new ConcurrentTaskExecutor(command -> executor.submit(MDCContext.wrap(command)));
+	static final String VIRTUAL_THREAD_EXECUTOR = "virtualThreadExecutor";
+
+	/**
+	 * MDC for every task on Spring Boot's {@code applicationTaskExecutor}: {@code @Async}, Spring MVC
+	 * async requests and anything a service submits to it. Boot composes it with any other
+	 * {@code TaskDecorator} beans.
+	 *
+	 * <p>springboard declares no {@code Executor} bean of its own: Boot builds
+	 * {@code applicationTaskExecutor} only when none exists, and on virtual threads that is a
+	 * virtual-thread executor honouring {@code spring.task.execution.*}.
+	 */
+	@Bean
+	@ConditionalOnMissingBean(MdcTaskDecorator.class)
+	public MdcTaskDecorator mdcTaskDecorator() {
+		return new MdcTaskDecorator();
+	}
+
+	/**
+	 * Keeps {@code @Async("virtualThreadExecutor")} working: the name becomes an alias of
+	 * {@code applicationTaskExecutor}. An alias, not a bean, because a second {@code Executor} bean
+	 * would stop Boot from building {@code applicationTaskExecutor}. Static, as a registry
+	 * post-processor must be.
+	 */
+	@Bean
+	public static BeanDefinitionRegistryPostProcessor virtualThreadExecutorAlias() {
+		return registry -> {
+			String target = TaskExecutionAutoConfiguration.APPLICATION_TASK_EXECUTOR_BEAN_NAME;
+			if (registry.containsBeanDefinition(target) && !registry.containsBeanDefinition(VIRTUAL_THREAD_EXECUTOR)
+					&& !registry.isAlias(VIRTUAL_THREAD_EXECUTOR)) {
+				registry.registerAlias(target, VIRTUAL_THREAD_EXECUTOR);
+			}
+		};
 	}
 
 	/**

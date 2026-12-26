@@ -11,7 +11,7 @@ import org.springframework.core.env.MapPropertySource;
 
 /**
  * Seeds fleet-wide property defaults so services don't repeat them in {@code application.yaml}:
- * UTC everywhere, virtual threads on, and actuator health + Prometheus exposed with a
+ * UTC everywhere, virtual threads on, {@code @Async} work drained on shutdown, and actuator health + Prometheus exposed with a
  * {@code service} tag on every meter.
  *
  * <p>The defaults are added last, at the lowest precedence, so anything a service sets in its
@@ -32,6 +32,9 @@ public class SpringboardCoreDefaultsEnvironmentPostProcessor implements Environm
 		Map<String, Object> defaults = new LinkedHashMap<>();
 		defaults.put("spring.jackson.time-zone", "UTC");
 		defaults.put("spring.threads.virtual.enabled", true);
+		// On shutdown, applicationTaskExecutor waits for running @Async work before pools close.
+		defaults.put("spring.task.execution.shutdown.await-termination", true);
+		defaults.put("spring.task.execution.shutdown.await-termination-period", "30s");
 		defaults.put("management.endpoints.web.exposure.include", "health,info,prometheus");
 		// Component details (db/redis/kafka up/down) stay out of unauthenticated responses.
 		defaults.put("management.endpoint.health.show-details", "when-authorized");
