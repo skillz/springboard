@@ -6,10 +6,10 @@ How springboard is laid out, how its dependencies reach a service, and how its b
 
 ```
 springboard/
-├── pom.xml        com.skillz.boot:springboard        packaging pom  — what services parent on; reactor aggregator
-├── build/pom.xml  com.skillz.boot:springboard-build  packaging pom  — pins, plugins, enforcer, test stack
-├── core/          com.skillz.boot:springboard-core   jar            — always on a service's classpath
-└── web/           com.skillz.boot:springboard-web    jar            — opt-in HTTP stack
+├── pom.xml        com.springboard:springboard        packaging pom  — what services parent on; reactor aggregator
+├── build/pom.xml  com.springboard:springboard-build  packaging pom  — pins, plugins, enforcer, test stack
+├── core/          com.springboard:springboard-core   jar            — always on a service's classpath
+└── web/           com.springboard:springboard-web    jar            — opt-in HTTP stack
 ```
 
 | Module | On the classpath | Contents |

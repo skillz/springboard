@@ -8,7 +8,7 @@
       The pom every Skillz service parents on:
 
         <parent>
-          <groupId>com.skillz.boot</groupId>
+          <groupId>com.springboard</groupId>
           <artifactId>springboard</artifactId>
           <version>…</version>
           <relativePath/>
@@ -21,7 +21,7 @@
       This pom is also the reactor aggregator for the springboard repository.
   -->
   <parent>
-    <groupId>com.skillz.boot</groupId>
+    <groupId>com.springboard</groupId>
     <artifactId>springboard-build</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <relativePath>build/pom.xml</relativePath>
@@ -49,7 +49,7 @@
 
   <dependencies>
     <dependency>
-      <groupId>com.skillz.boot</groupId>
+      <groupId>com.springboard</groupId>
       <artifactId>springboard-core</artifactId>
     </dependency>
   </dependencies>

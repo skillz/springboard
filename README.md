@@ -6,16 +6,16 @@ The base framework for Skillz Spring Boot services. A service parents on one POM
 
 ```xml
 <parent>
-  <groupId>com.skillz.boot</groupId>
+  <groupId>com.springboard</groupId>
   <artifactId>springboard</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.0-SNAPSHOT</version>
   <relativePath/>
 </parent>
 
 <dependencies>
   <!-- only for services that serve HTTP -->
   <dependency>
-    <groupId>com.skillz.boot</groupId>
+    <groupId>com.springboard</groupId>
     <artifactId>springboard-web</artifactId>
   </dependency>
 </dependencies>

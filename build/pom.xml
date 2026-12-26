@@ -20,7 +20,7 @@
     <relativePath/>
   </parent>
 
-  <groupId>com.skillz.boot</groupId>
+  <groupId>com.springboard</groupId>
   <artifactId>springboard-build</artifactId>
   <version>1.0.0-SNAPSHOT</version>
   <packaging>pom</packaging>
@@ -63,12 +63,12 @@
     <dependencies>
       <!-- Springboard modules: services declare opt-in modules without a version. -->
       <dependency>
-        <groupId>com.skillz.boot</groupId>
+        <groupId>com.springboard</groupId>
         <artifactId>springboard-core</artifactId>
         <version>${springboard.version}</version>
       </dependency>
       <dependency>
-        <groupId>com.skillz.boot</groupId>
+        <groupId>com.springboard</groupId>
         <artifactId>springboard-web</artifactId>
         <version>${springboard.version}</version>
       </dependency>

@@ -162,7 +162,7 @@ Seeded at the lowest precedence by `SpringboardCoreDefaultsEnvironmentPostProces
 | `management.endpoints.web.exposure.include` | `health,info,prometheus` |
 | `management.endpoint.health.show-details` | `when-authorized` |
 | `management.prometheus.metrics.export.enabled` | `true` |
-| `management.metrics.tags.service` | `${spring.application.name}` |
+| `management.metrics.tags.service` | `${spring.application.name:unknown-service}` |
 
 ## Libraries to reach for
 

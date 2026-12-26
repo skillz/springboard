@@ -7,9 +7,9 @@
   <modelVersion>4.0.0</modelVersion>
 
   <parent>
-    <groupId>com.skillz.boot</groupId>
+    <groupId>com.springboard</groupId>
     <artifactId>springboard</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.0-SNAPSHOT</version>
     <relativePath/>
   </parent>
 
@@ -21,7 +21,7 @@
   <dependencies>
     <!-- opt-in modules: no version, no exclusions -->
     <dependency>
-      <groupId>com.skillz.boot</groupId>
+      <groupId>com.springboard</groupId>
       <artifactId>springboard-web</artifactId>
     </dependency>
   </dependencies>

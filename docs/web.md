@@ -4,7 +4,7 @@ The opt-in HTTP stack. A service that serves HTTP adds:
 
 ```xml
 <dependency>
-  <groupId>com.skillz.boot</groupId>
+  <groupId>com.springboard</groupId>
   <artifactId>springboard-web</artifactId>
 </dependency>
 ```
