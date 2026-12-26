@@ -387,8 +387,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class WalletService {
 
-    private static final int DEFAULT_LIMIT = 20;
-    private static final int MAX_LIMIT = 100;
+    private static final int DEFAULT_LIMIT = 20;    // l above BaseRequest.MAX_LIMIT is already a 400
 
     private final WalletDao walletDao;
     private final TransactionTemplate transactionTemplate;
@@ -397,7 +396,7 @@ public class WalletService {
     @Transactional(readOnly = true)     // runs on the reader when one is configured
     public List<WalletDto> search(Long userId, WalletRequest request) {
         int offset = Objects.requireNonNullElse(request.getOffset(), 0);
-        int limit = Math.min(Objects.requireNonNullElse(request.getLimit(), DEFAULT_LIMIT), MAX_LIMIT);
+        int limit = Objects.requireNonNullElse(request.getLimit(), DEFAULT_LIMIT);
         return walletDao.findByUserId(userId, offset, limit);
     }
 

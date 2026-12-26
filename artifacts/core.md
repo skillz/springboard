@@ -58,16 +58,21 @@ public class InsufficientBalanceException extends SpringboardException {
 
 `GlobalErrorCode` holds springboard's own codes; services don't reference it.
 
+- A 4xx exception doesn't capture a stack trace: it describes the request, not a bug, and the web layer logs it without one. A 5xx keeps its trace. A cause passed in keeps its own trace either way.
+- If a template doesn't fit its arguments (`%d` given a string, too few args), the message falls back to `CODE_NAME [args]` instead of the constructor throwing, which would have turned your 4xx into a 500.
+
 ## Request/response envelope — `data/`
 
 The short JSON keys are the wire contract.
 
 | Type | Keys |
 |---|---|
-| `BaseRequest<F, B>` | `f` filters, `b` body, `p` projections (`List<String>`), `o` offset, `l` limit |
+| `BaseRequest<F, B>` | `f` filters, `b` body, `p` projections (`List<String>`), `o` offset (0 or more), `l` limit (1 to `BaseRequest.MAX_LIMIT`, 100) |
 | `BaseResponse<D>` / `Response<T>` | `s` status, `m` message, `d` data, `p` pagination |
 | `Pagination` | `t` total, `o` offset, `l` limit |
 | `ResponseStatus` | `0` FAILED, `1` SUCCESS |
+
+`o` and `l` are bean-validated: on a `@Valid` request a negative offset, or a limit below 1 or above 100, is a 400 (`limit: must be less than or equal to 100`). Both may be absent; default them in the service.
 
 - One `*Request` / `*Response` per feature, reused across its endpoints. Filters are a nested static class on the request: `class WalletRequest extends BaseRequest<WalletRequest.WalletFilters, WalletDto>`.
 - `Response<T>` is the concrete envelope; use it directly or extend `BaseResponse<D>` for a named response type.
@@ -99,7 +104,7 @@ Inbound, springboard-web reads every entry. Outbound propagation (HTTP client, K
 
 - `MDCContext.wrap(Runnable | Callable)` snapshots the caller's MDC **at wrap time** and restores it on the running thread, then clears it. A wrapped `Runnable` logs and swallows its exception (nothing awaits it); a `Callable` propagates it.
 - `MdcTaskDecorator` (a bean) carries the submitting thread's MDC onto Spring Boot's `applicationTaskExecutor`: `@Async`, Spring MVC async requests, and anything submitted to it. Boot composes it with any `TaskDecorator` beans a service adds.
-- `MdcSchedulingTaskDecorator` gives every `@Scheduled` run a fresh `X-Req-Id` when none is set. It is applied to both `SimpleAsyncTaskScheduler` (used when `spring.threads.virtual.enabled=true`) and `ThreadPoolTaskScheduler`.
+- `MdcSchedulingTaskDecorator` gives every `@Scheduled` run a fresh `X-Req-Id` when none is set. It is applied to both `SimpleAsyncTaskScheduler` (used when `spring.threads.virtual.enabled=true`) and `ThreadPoolTaskScheduler`, composed with every `TaskDecorator` bean, so a service's own decorator (tracing, security context) also runs on `@Scheduled` jobs.
 
 ## Async — `utils/Promise`, `@Async`
 
@@ -167,13 +172,13 @@ metricsClient.recordDistribution("cashier.batch.size", batch.size());
 metricsClient.registerGauge("cashier.pending", pendingQueue, Queue::size);
 ```
 
-Tags are `k, v, k, v`; an odd count throws. **Tag values must be bounded** (currency, outcome, provider). Never tag with user ids, request ids or other unbounded strings.
+Tags are `k, v, k, v`; an odd count throws. A null value is recorded as `none` instead of throwing in your business code. **Tag values must be bounded** (currency, outcome, provider). Never tag with user ids, request ids or other unbounded strings.
 
 ## Logging
 
 `log4j2-spring.xml` and `log4j2.component.properties` ship in the jar.
 
-- Profiles `prod` or `dev`: ECS JSON lines on stdout, with `service.name` / `service.version` from `spring.application.name` / `app.version` and every MDC entry.
+- Profiles `prod` or `dev`: ECS JSON lines on stdout, with `service.name` / `service.version` from `spring.application.name` / `app.version` and every MDC entry as a top-level field (`trace_id`, `span_id`, `X-Req-Id`, …), each once.
 - Any other profile: coloured text, `[time] [LEVEL] [thread] [X-Req-Id] [trace_id] [X-User-Id] logger - message`. Empty MDC slots print `[--]`.
 - All loggers are async (Disruptor), garbage-free mode is on, message lookups (Log4Shell) are off.
 - The async ring buffer holds 256K events (preallocated, roughly 30-60 MB). If it fills, INFO/DEBUG/TRACE are dropped rather than stalling request threads; WARN and ERROR wait for a slot and are never dropped (`log4j2.asyncQueueFullPolicy=Discard`, `log4j2.discardThreshold=INFO`).

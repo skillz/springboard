@@ -42,7 +42,7 @@ Registered at `Ordered.HIGHEST_PRECEDENCE + 10`, after Spring's `RequestContextF
 Per request it:
 
 1. Fills `RequestContext` from the headers above.
-2. Puts `X-Req-Id`, `X-User-Id`, `X-Tenant-Id`, `X-Idempotency-Key`, `clientIp` and every present device/location header into MDC.
+2. Puts `X-Req-Id`, `X-User-Id`, `X-Tenant-Id`, `X-Idempotency-Key`, `clientIp` and every present device/location header into MDC. MDC lands in every log line of the request, so each value is cut to 256 characters there; `RequestContext` keeps the full value.
 3. Sets `X-Req-Id` on the response.
 4. Clears MDC when the request ends, even on failure.
 
