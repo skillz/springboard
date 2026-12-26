@@ -4,9 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Set;
 
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.async.AsyncLoggerContext;
+import org.apache.logging.log4j.core.async.AsyncQueueFullPolicy;
+import org.apache.logging.log4j.core.async.AsyncQueueFullPolicyFactory;
+import org.apache.logging.log4j.core.async.EventRoute;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.logging.LoggingInitializationContext;
@@ -36,5 +42,23 @@ class Log4j2SpringConfigTest {
 		LoggerContext context = (LoggerContext) LogManager.getContext(false);
 		assertThat(context.getConfiguration().getConfigurationSource().getLocation()).endsWith("log4j2-spring.xml");
 		assertThat(context.getConfiguration().getRootLogger().getAppenders().keySet()).isEqualTo(Set.of(expectedAppender));
+	}
+
+	@Test
+	void asyncRingBuffer_holds256kEvents() {
+		AsyncLoggerContext context = (AsyncLoggerContext) LogManager.getContext(false);
+
+		assertThat(context.createRingBufferAdmin().getBufferSize()).isEqualTo(256 * 1024);
+	}
+
+	@Test
+	void fullRingBuffer_dropsInfoAndBelow_butWaitsForWarnAndError() {
+		AsyncQueueFullPolicy policy = AsyncQueueFullPolicyFactory.create();
+		long notTheBackgroundThread = -1;
+
+		assertThat(policy.getRoute(notTheBackgroundThread, Level.DEBUG)).isEqualTo(EventRoute.DISCARD);
+		assertThat(policy.getRoute(notTheBackgroundThread, Level.INFO)).isEqualTo(EventRoute.DISCARD);
+		assertThat(policy.getRoute(notTheBackgroundThread, Level.WARN)).isEqualTo(EventRoute.ENQUEUE);
+		assertThat(policy.getRoute(notTheBackgroundThread, Level.ERROR)).isEqualTo(EventRoute.ENQUEUE);
 	}
 }
