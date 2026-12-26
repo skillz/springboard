@@ -4,7 +4,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Single source of truth for Skillz's context headers. The wire-header name and the MDC key
+ * Single source of truth for the context headers. The wire-header name and the MDC key
  * are the same string, so there is nothing to keep in sync.
  *
  * <p>Inbound, springboard-web reads every entry into {@code RequestContext} and MDC.

@@ -27,7 +27,7 @@ class MdcSchedulingTaskDecoratorTest {
 
 	@Test
 	void mintsFreshIdPerExecution_andClearsAfterwards() {
-		when(idGenerator.generateRandomUUID()).thenReturn("tick-1", "tick-2");
+		when(idGenerator.generateId()).thenReturn("tick-1", "tick-2");
 		List<String> seen = new ArrayList<>();
 		Runnable decorated = decorator.decorate(() -> seen.add(MDC.get(KEY)));
 
@@ -51,7 +51,7 @@ class MdcSchedulingTaskDecoratorTest {
 
 	@Test
 	void mdcIsClearedEvenWhenTaskThrows() {
-		when(idGenerator.generateRandomUUID()).thenReturn("tick-1");
+		when(idGenerator.generateId()).thenReturn("tick-1");
 		Runnable decorated = decorator.decorate(() -> {
 			throw new IllegalStateException("boom");
 		});

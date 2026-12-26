@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 
+import com.github.f4b6a3.ulid.Ulid;
 import com.springboard.utils.DefaultObjectMapper;
 
 import tools.jackson.databind.JsonNode;
@@ -73,7 +74,7 @@ class SpringboardWebIntegrationTest {
 	void requestId_isMinted_whenCallerSendsNone() throws Exception {
 		HttpResponse<String> response = get("/test/context");
 
-		assertThat(response.headers().firstValue("X-Req-Id")).hasValueSatisfying(id -> assertThat(id).hasSize(36));
+		assertThat(response.headers().firstValue("X-Req-Id")).hasValueSatisfying(id -> assertThat(Ulid.isValid(id)).isTrue());
 	}
 
 	@Test
@@ -86,7 +87,7 @@ class SpringboardWebIntegrationTest {
 	}
 
 	@Test
-	void skillzExceptions_mapToTheStatusTheyCarry() throws Exception {
+	void springboardExceptions_mapToTheStatusTheyCarry() throws Exception {
 		HttpResponse<String> notFound = get("/test/missing");
 		HttpResponse<String> conflict = get("/test/conflict");
 
@@ -151,7 +152,7 @@ class SpringboardWebIntegrationTest {
 
 		assertThat(response.statusCode()).isEqualTo(200);
 		JsonNode spec = json(response);
-		assertThat(spec.at("/components/securitySchemes/skillzUserId/name").asString()).isEqualTo("X-User-Id");
+		assertThat(spec.at("/components/securitySchemes/userId/name").asString()).isEqualTo("X-User-Id");
 		assertThat(spec.at("/components/schemas/Response").isMissingNode()).isFalse();
 		assertThat(spec.at("/paths/~1test~1me/get/responses/404").isMissingNode()).isFalse();
 		assertThat(response.body()).contains("X-Idempotency-Key", "X-Device-Id");

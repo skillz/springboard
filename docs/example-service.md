@@ -5,7 +5,7 @@ A wallet feature written against `springboard-core` and `springboard-web`, with 
 ## Error code and exception
 
 ```java
-package com.skillz.cashier.exception;
+package com.example.cashier.exception;
 
 import com.springboard.exception.ErrorCode;
 
@@ -33,11 +33,11 @@ public enum CashierErrorCode implements ErrorCode {
 ```
 
 ```java
-package com.skillz.cashier.exception;
+package com.example.cashier.exception;
 
-import com.springboard.exception.SkillzException;
+import com.springboard.exception.SpringboardException;
 
-public class InsufficientBalanceException extends SkillzException {
+public class InsufficientBalanceException extends SpringboardException {
     public InsufficientBalanceException(long available, long required) {
         super(402, CashierErrorCode.BALANCE_LOW, available, required);
     }
@@ -47,7 +47,7 @@ public class InsufficientBalanceException extends SkillzException {
 ## DTO
 
 ```java
-package com.skillz.cashier.domain.wallet.model;
+package com.example.cashier.domain.wallet.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.springboard.domain.BaseDto;
@@ -76,10 +76,10 @@ public class WalletDto extends BaseDto<Long> {
 ## Envelopes
 
 ```java
-package com.skillz.cashier.data.request;
+package com.example.cashier.data.request;
 
 import com.springboard.data.BaseRequest;
-import com.skillz.cashier.domain.wallet.model.WalletDto;
+import com.example.cashier.domain.wallet.model.WalletDto;
 
 import lombok.Data;
 
@@ -93,12 +93,12 @@ public class WalletRequest extends BaseRequest<WalletRequest.WalletFilters, Wall
 ```
 
 ```java
-package com.skillz.cashier.data.response;
+package com.example.cashier.data.response;
 
 import java.util.List;
 
 import com.springboard.data.BaseResponse;
-import com.skillz.cashier.domain.wallet.model.WalletDto;
+import com.example.cashier.domain.wallet.model.WalletDto;
 
 import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
@@ -112,7 +112,7 @@ public class WalletResponse extends BaseResponse<List<WalletDto>> {
 ## Controller
 
 ```java
-package com.skillz.cashier.domain.wallet.controller;
+package com.example.cashier.domain.wallet.controller;
 
 import java.util.List;
 
@@ -125,10 +125,10 @@ import com.springboard.data.Pagination;
 import com.springboard.data.Response;
 import com.springboard.data.ResponseStatus;
 import com.springboard.web.context.RequestContext;
-import com.skillz.cashier.data.request.WalletRequest;
-import com.skillz.cashier.data.response.WalletResponse;
-import com.skillz.cashier.domain.wallet.model.WalletDto;
-import com.skillz.cashier.domain.wallet.service.WalletService;
+import com.example.cashier.data.request.WalletRequest;
+import com.example.cashier.data.response.WalletResponse;
+import com.example.cashier.domain.wallet.model.WalletDto;
+import com.example.cashier.domain.wallet.service.WalletService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -174,7 +174,7 @@ public class WalletController {
 ## Service
 
 ```java
-package com.skillz.cashier.domain.wallet.service;
+package com.example.cashier.domain.wallet.service;
 
 import java.util.List;
 
@@ -183,9 +183,9 @@ import org.springframework.stereotype.Service;
 import com.springboard.exception.NotFoundException;
 import com.springboard.metrics.MetricsClient;
 import com.springboard.utils.Promise;
-import com.skillz.cashier.domain.wallet.model.WalletDto;
-import com.skillz.cashier.exception.CashierErrorCode;
-import com.skillz.cashier.exception.InsufficientBalanceException;
+import com.example.cashier.domain.wallet.model.WalletDto;
+import com.example.cashier.exception.CashierErrorCode;
+import com.example.cashier.exception.InsufficientBalanceException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -215,7 +215,7 @@ public class WalletService {
 ## Scheduled job
 
 ```java
-package com.skillz.cashier;
+package com.example.cashier;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -231,7 +231,7 @@ public class CashierApplication {
 ```
 
 ```java
-package com.skillz.cashier.domain.deposit.job;
+package com.example.cashier.domain.deposit.job;
 
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -254,7 +254,7 @@ public class PendingDepositSweeper {
 No test dependency to declare; the parent brings JUnit 5, Mockito, AssertJ and Spring's test support.
 
 ```java
-package com.skillz.cashier;
+package com.example.cashier;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -290,7 +290,7 @@ A failure, e.g. no `X-User-Id`:
 
 | Type | Import |
 |---|---|
-| `ErrorCode`, `SkillzException`, `ValidationException`, `ForbiddenException`, `NotFoundException` | `com.springboard.exception.*` |
+| `ErrorCode`, `SpringboardException`, `ValidationException`, `ForbiddenException`, `NotFoundException` | `com.springboard.exception.*` |
 | `BaseRequest`, `BaseResponse`, `Response`, `ResponseStatus`, `Pagination` | `com.springboard.data.*` |
 | `BaseDto`, `BaseMapper` | `com.springboard.domain.*` |
 | `CustomHeaders`, `MDCContext` | `com.springboard.context.*` |

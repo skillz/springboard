@@ -14,7 +14,7 @@ import lombok.experimental.SuperBuilder;
 @SuperBuilder
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(Include.NON_NULL)
-@Schema(description = "Standard Skillz response envelope. The short JSON keys (s/m/d/p) are intentional for wire size; their meanings are described per-field.")
+@Schema(description = "Standard response envelope. The short JSON keys (s/m/d/p) are intentional for wire size; their meanings are described per-field.")
 public abstract class BaseResponse<D> {
 
 	@JsonProperty("s")

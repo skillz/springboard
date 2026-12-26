@@ -2,6 +2,8 @@ package com.springboard.web.interceptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
@@ -28,7 +30,7 @@ class RequestInterceptorTest {
 
 	@BeforeEach
 	void setUp() {
-		when(idGenerator.generateRandomUUID()).thenReturn("minted-id");
+		when(idGenerator.generateId()).thenReturn("minted-id");
 	}
 
 	private MockHttpServletResponse run(MockHttpServletRequest request) throws Exception {
@@ -59,6 +61,34 @@ class RequestInterceptorTest {
 
 		assertThat(requestContext.getRequestId()).isEqualTo("from-gateway");
 		assertThat(response.getHeader("X-Req-Id")).isEqualTo("from-gateway");
+		verify(idGenerator, never()).generateId();
+	}
+
+	@Test
+	void requestId_callerValueUpTo64SafeCharsKept() throws Exception {
+		String uuid = "3f2b8c1e-9a4d-4e7f-b6c2-1d5e8f9a0b3c";
+		String sixtyFour = "a".repeat(64);
+		String gatewayStyle = "gw-1.67891233:abcdef012345_span";
+
+		for (String id : new String[] { uuid, sixtyFour, gatewayStyle }) {
+			MockHttpServletRequest request = new MockHttpServletRequest();
+			request.addHeader("X-Req-Id", id);
+			run(request);
+			assertThat(requestContext.getRequestId()).as(id).isEqualTo(id);
+		}
+	}
+
+	@Test
+	void requestId_replacedWhenTooLongUnsafeOrBlank() throws Exception {
+		for (String id : new String[] { "a".repeat(65), "id with spaces", "id\twith\ttab", "fake] [ERROR", "id<script>", "   " }) {
+			MockHttpServletRequest request = new MockHttpServletRequest();
+			request.addHeader("X-Req-Id", id);
+
+			MockHttpServletResponse response = run(request);
+
+			assertThat(requestContext.getRequestId()).as(id).isEqualTo("minted-id");
+			assertThat(response.getHeader("X-Req-Id")).as(id).isEqualTo("minted-id");
+		}
 	}
 
 	@Test
@@ -72,6 +102,28 @@ class RequestInterceptorTest {
 		garbage.addHeader("X-User-Id", "not-a-number");
 		run(garbage);
 		assertThat(requestContext.getUserId()).isNull();
+	}
+
+	@Test
+	void userIdAndTenantId_outOfLongRange_readNull_insteadOfFailingTheRequest() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("X-User-Id", "99999999999999999999");
+		request.addHeader("X-Tenant-Id", "9223372036854775808");
+
+		run(request);
+
+		assertThat(requestContext.getUserId()).isNull();
+		assertThat(requestContext.getTenantId()).isNull();
+	}
+
+	@Test
+	void userId_atLongMax_isKept() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("X-User-Id", String.valueOf(Long.MAX_VALUE));
+
+		run(request);
+
+		assertThat(requestContext.getUserId()).isEqualTo(Long.MAX_VALUE);
 	}
 
 	@Test

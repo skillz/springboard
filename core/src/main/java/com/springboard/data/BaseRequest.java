@@ -13,7 +13,7 @@ import lombok.Data;
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(Include.NON_NULL)
-@Schema(description = "Standard Skillz request envelope. The short JSON keys (f/b/p/o/l) are intentional for wire size; their meanings are described per-field.")
+@Schema(description = "Standard request envelope. The short JSON keys (f/b/p/o/l) are intentional for wire size; their meanings are described per-field.")
 public abstract class BaseRequest<F, B> {
 
 	@JsonProperty("f")

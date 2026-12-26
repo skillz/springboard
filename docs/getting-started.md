@@ -13,7 +13,7 @@
     <relativePath/>
   </parent>
 
-  <groupId>com.skillz</groupId>
+  <groupId>com.example</groupId>
   <artifactId>cashier-service</artifactId>
   <version>0.1.0</version>
   <name>Cashier Service</name>
@@ -87,7 +87,7 @@ Once it is published, declare the repository and its credentials in `~/.m2/setti
 ## Layout of a service
 
 ```
-com.skillz.<service>
+com.example.<service>
 ├── <Service>Application.java
 ├── config/                    @Bean wiring the service needs
 ├── exception/                 <Service>ErrorCode enum, service exceptions

@@ -1,16 +1,16 @@
 ---
 name: springboard-service-conventions
-description: How a Skillz service built on springboard is organised — package layout (infra, config, cache, exception, client/<api>, data/request, data/response, domain/<feature>/{controller,service,dao,repository,model}), class suffixes that must match their package (*Controller, *Service, *Dao, *JpaRepository/*MongoRepository/*OpenSearchRepository, *Entity/*Dto/*Mapper, *Request/*Response, *Client, *Config), layering (only a Dao touches a repository, entities never leave their Dao, clients are leaves), one Request/Response envelope per feature with nested filters, mandatory pagination, the ErrorCode enum and SkillzException throw pattern, controller OpenAPI annotations, and test expectations. Use when scaffolding a new service or feature, adding a class to a service, naming or placing a class, or reviewing a service for layering and naming.
+description: How a service built on springboard is organised — package layout (infra, config, cache, exception, client/<api>, data/request, data/response, domain/<feature>/{controller,service,dao,repository,model}), class suffixes that must match their package (*Controller, *Service, *Dao, *JpaRepository/*MongoRepository/*OpenSearchRepository, *Entity/*Dto/*Mapper, *Request/*Response, *Client, *Config), layering (only a Dao touches a repository, entities never leave their Dao, clients are leaves), one Request/Response envelope per feature with nested filters, mandatory pagination, the ErrorCode enum and SpringboardException throw pattern, controller OpenAPI annotations, and test expectations. Use when scaffolding a new service or feature, adding a class to a service, naming or placing a class, or reviewing a service for layering and naming.
 ---
 
 # Service conventions
 
-How a Skillz service built on springboard is organised and named. Package root: `com.skillz.<service>`.
+How a service built on springboard is organised and named. Package root: `com.example.<service>` (use your own organisation prefix).
 
 ## Package layout
 
 ```
-com.skillz.<service>
+com.example.<service>
 ├── <Service>Application.java     @SpringBootApplication entry point
 ├── infra/                        cross-cutting endpoints (e.g. HealthController for /health + /ready)
 ├── config/                       @Bean wiring the service needs (*Config, *ClientConfig)
@@ -80,7 +80,7 @@ The class suffix declares the layer, and the package and suffix must agree (a cl
 
 ## Errors
 
-- One `<Service>ErrorCode` enum implementing `ErrorCode`; throw springboard's exceptions or your own `SkillzException` subclasses with the code and raw args. See [core.md](../../../docs/core.md#error-model--exception).
+- One `<Service>ErrorCode` enum implementing `ErrorCode`; throw springboard's exceptions or your own `SpringboardException` subclasses with the code and raw args. See [core.md](../../../docs/core.md#error-model--exception).
 - Never `new NotFoundException("wallet " + id)`: there is no string constructor; pass the code and the args.
 - A service `@RestControllerAdvice` is only for a different response body shape. It is `@Order(Ordered.HIGHEST_PRECEDENCE)`, handles only the service's own types, and never declares `@ExceptionHandler(Exception.class)`. See [web.md](../../../docs/web.md#error-envelope--webinterceptorglobalexceptioninterceptor).
 

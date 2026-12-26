@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    Standard Log4j 2 config for Skillz services, shipped in springboard-core.
+    Standard Log4j 2 config for springboard services, shipped in springboard-core.
 
     Overrides:
       - Levels: `logging.level.<package>` (or `logging.level.root`) in application.yaml.

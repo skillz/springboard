@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
 
   <!--
-      The pom every Skillz service parents on:
+      The pom every springboard service parents on:
 
         <parent>
           <groupId>com.springboard.boot</groupId>
@@ -32,7 +32,7 @@
   <packaging>pom</packaging>
   <name>Springboard</name>
   <description>
-    Parent POM for Skillz services. Parenting on it is the whole setup: it brings
+    Parent POM for services built on springboard. Parenting on it is the whole setup: it brings
     springboard-core (Log4j 2, actuator + Prometheus, validation, Jackson, Lombok,
     MapStruct, Guava, Apache Commons, the error model, request/response envelope and MDC
     propagation) and the test stack, pins Java, Spring Boot and every shared dependency

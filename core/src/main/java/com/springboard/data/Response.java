@@ -16,6 +16,6 @@ import lombok.experimental.SuperBuilder;
 @EqualsAndHashCode(callSuper = true)
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(Include.NON_NULL)
-@Schema(description = "Concrete Skillz response envelope. Every HTTP endpoint returns this shape (or extends it). Use the generic parameter T to type the data payload.")
+@Schema(description = "Concrete response envelope. Every HTTP endpoint returns this shape (or extends it). Use the generic parameter T to type the data payload.")
 public class Response<T> extends BaseResponse<T> {
 }

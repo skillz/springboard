@@ -110,6 +110,11 @@
       <groupId>com.google.guava</groupId>
       <artifactId>guava</artifactId>
     </dependency>
+    <!-- ULID type for IdGenerator: encoding, parsing, validation. No transitive dependencies. -->
+    <dependency>
+      <groupId>com.github.f4b6a3</groupId>
+      <artifactId>ulid-creator</artifactId>
+    </dependency>
 
     <!-- @Schema on the request/response envelope; annotations only, no runtime. -->
     <dependency>

@@ -26,8 +26,8 @@
   <packaging>pom</packaging>
   <name>Springboard Build</name>
   <description>
-    Internal build parent for the springboard modules, and the grandparent of every Skillz
-    service through the springboard POM. Pins Java, Spring Boot and every shared
+    Internal build parent for the springboard modules, and the grandparent of every
+    service through the springboard-parent POM. Pins Java, Spring Boot and every shared
     dependency version (including each springboard module, so services declare them
     without a version); wires the compiler with the Lombok + MapStruct annotation
     processors; bans Logback and Tomcat through the enforcer plugin; adds JaCoCo coverage
@@ -52,6 +52,7 @@
     <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
     <guava.version>33.8.0-jre</guava.version>
     <commons-collections4.version>4.6.0</commons-collections4.version>
+    <ulid-creator.version>5.2.4</ulid-creator.version>
     <disruptor.version>4.0.0</disruptor.version>
     <springdoc.version>3.3.0</springdoc.version>
     <swagger-annotations.version>3.0.0</swagger-annotations.version>
@@ -87,6 +88,11 @@
         <groupId>org.apache.commons</groupId>
         <artifactId>commons-collections4</artifactId>
         <version>${commons-collections4.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.f4b6a3</groupId>
+        <artifactId>ulid-creator</artifactId>
+        <version>${ulid-creator.version}</version>
       </dependency>
       <!-- Required by Log4j 2's AsyncLoggerContextSelector; not pulled by spring-boot-starter-log4j2. -->
       <dependency>

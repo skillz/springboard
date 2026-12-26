@@ -170,3 +170,17 @@ Why springboard is built the way it is. Each entry records the decision, the alt
 - **Decision:** All springboard modules use the `com.springboard` package root (`com.springboard.<area>`, `com.springboard.web.<area>` in web) instead of `com.skillz.boot.springboard`. The Maven groupId of the modules (`springboard-build`, `springboard-core`, `springboard-web`, …) moves from `com.skillz.boot` to `com.springboard`. The root pom services parent on becomes `com.springboard.boot:springboard-parent` (was `com.skillz.boot:springboard`); opt-in modules are still declared as `com.springboard:springboard-<name>`.
 - **Alternatives:** Keep `com.skillz.boot.springboard`, the `com.skillz.boot` groupId and the `springboard` parent artifactId; one groupId (`com.springboard`) for the parent too.
 - **Rationale:** Shorter imports in every service, and package and coordinates that name the framework, not the org; `springboard-parent` makes the parent's role explicit in a service pom, as `spring-boot-starter-parent` does. The no-`@ComponentScan` rule still holds: modules still share one root.
+
+## D-024 · 2026-12-26 · Base exception is `SpringboardException`
+**Status:** Accepted · renames the class in D-010; the decision otherwise stands
+
+- **Decision:** The base class every intentional exception extends is `com.springboard.exception.SpringboardException` (was `SkillzException`). Behaviour is unchanged: it carries an `ErrorCode` and the HTTP status.
+- **Alternatives:** Keep `SkillzException`; `ServiceException` (reads as the `*Service` layer); `ApplicationException` / `BaseException` (vague).
+- **Rationale:** Matches the `com.springboard` package root and the framework's other names, and clashes with no Spring or JDK type.
+
+## D-025 · 2026-12-26 · Request ids are ULIDs, minted without a lock
+**Status:** Accepted
+
+- **Decision:** `IdGenerator.generateId()` (was `generateRandomUUID()`) returns a ULID. The 48-bit timestamp comes from `System.currentTimeMillis()` and the 80 random bits from `ThreadLocalRandom`; `ulid-creator`'s `Ulid` type only encodes them. Ids are not monotonic within a millisecond.
+- **Alternatives:** (a) Keep `UUID.randomUUID()` (unsortable, and `SecureRandom` per call). (b) `UlidCreator.getUlid()` / `getMonotonicUlid()` (one `ReentrantLock` shared by every caller, `SecureRandom` by default). (c) Hand-roll the Crockford encoding too.
+- **Rationale:** Ids that sort by time make logs and traces easier to follow. Request ids are minted on every request and scheduled run, so a shared lock would serialise virtual threads under load; with `ThreadLocalRandom` there is no shared state. Trace ids need uniqueness, not unpredictability, so a non-secure generator is enough. Reusing the library's `Ulid` keeps encoding, parsing and validation out of springboard's code.

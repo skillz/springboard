@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Springboard: the base framework every Skillz service parents on. Detail lives in `docs/`; this file holds only what's needed to work in the repo safely.
+Springboard: the base framework every service built on it parents on. Detail lives in `docs/`; this file holds only what's needed to work in the repo safely.
 
 ## Build & verify
 
@@ -37,7 +37,7 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 - **Modules depend on `core` only**, never on a sibling.
 - **Version pins go in `build/pom.xml`** as a property + depMgmt entry. Module poms declare dependencies without versions. New modules are added to depMgmt with `${springboard.version}` (never `${project.version}`: it resolves to the consumer's version).
 - Property defaults: the module's `*DefaultsEnvironmentPostProcessor`, added with `addLast` (lowest precedence), registered in `META-INF/spring.factories`.
-- **Exceptions extend `SkillzException` and pass their HTTP status**; never add a per-type handler to `GlobalExceptionInterceptor`.
+- **Exceptions extend `SpringboardException` and pass their HTTP status**; never add a per-type handler to `GlobalExceptionInterceptor`.
 - Header names come from `CustomHeaders`; propagation code iterates the enum.
 - **Jackson 3 only**: `tools.jackson.*` for types, `com.fasterxml.jackson.annotation.*` for annotations. Never add `com.fasterxml.jackson.core:jackson-databind`. Jackson 3 sorts keys alphabetically; tests compare JSON trees, not strings.
 - Wire types (envelope, DTOs) get a (de)serialization round-trip test.

@@ -28,12 +28,12 @@ Status: `✅ Done` · `Next` · `Planned` · `Blocked (reason)`
 |---|---|---|---|
 | 2.1 | `springboard-jpa` | Next | JPA + Postgres driver + Flyway; `BaseEntity<ID>` (id, created/updated timestamps, version); reader/writer datasource routing; HikariCP defaults; `@Transactional(readOnly = true)` routed to the reader. |
 | 2.2 | `springboard-redis` | Planned | Redisson; `RedissonClientBuilder`, `RedisClient` with batched commands, `CacheKeys` namespacing/formatter, `DistributedLockClient`; later pub/sub, streams and the job queue as sub-packages. |
-| 2.3 | `springboard-http` | Planned | `WebClientBuilder` (per-provider pools, timeouts, TLS), `ApiClient`, outbound propagation of `CustomHeaders`, error mapping to `SkillzException`, bounded client metrics. |
-| 2.3.1 | HTTP circuit breaker + dashboard | Planned (after 2.3) | Opt-in per provider: circuit breaker, retry and time limiter around `ApiClient` calls (Resilience4j is the likely engine); an open circuit fails fast with a `SkillzException` (503). Breaker state, call outcomes and latency exported to Prometheus, plus a Grafana dashboard shipped as JSON in this repo (state per provider, error rate, latency, rejected calls). No in-app UI (D-019). |
+| 2.3 | `springboard-http` | Planned | `WebClientBuilder` (per-provider pools, timeouts, TLS), `ApiClient`, outbound propagation of `CustomHeaders`, error mapping to `SpringboardException`, bounded client metrics. |
+| 2.3.1 | HTTP circuit breaker + dashboard | Planned (after 2.3) | Opt-in per provider: circuit breaker, retry and time limiter around `ApiClient` calls (Resilience4j is the likely engine); an open circuit fails fast with a `SpringboardException` (503). Breaker state, call outcomes and latency exported to Prometheus, plus a Grafana dashboard shipped as JSON in this repo (state per provider, error rate, latency, rejected calls). No in-app UI (D-019). |
 | 2.4 | `springboard-kafka` | Planned | Producer/consumer builders, MDC propagation through record headers, error handler, metrics, Jackson 3 serializers. |
 | 2.4.1 | Kafka transactional outbox (optional) | Planned (after 2.1 and 2.4; Mongo store after 2.5) | Two ways to publish, chosen per call: **direct** (fire and forget, today's producer) and **outbox** (the event is written in the caller's DB transaction; a relay publishes it to Kafka and marks it sent, so an event is never lost or sent for a rolled-back write). Works for Postgres and MongoDB services: an outbox store contract in core, with a Postgres store in `springboard-jpa` and a Mongo store in `springboard-mongo`; the relay lives in `springboard-kafka`. Relay with batching, retries, ordering per key and safe claiming across instances; `CustomHeaders`/MDC carried with the event; cleanup of sent events; lag and failure metrics. A service that never uses the outbox carries no table/collection and no relay. Mongo needs a replica set for transactions (D-020). |
 | 2.5 | `springboard-mongo` | Planned | Spring Data MongoDB, base document type, MDC-aware defaults. |
-| 2.6 | `springboard-grpc` | Planned | Built on Spring gRPC (D-021); first confirm its Spring Boot 4.2 support. Optional on both sides. **Server**: expose gRPC services next to (or instead of) HTTP, on their own port. **Client**: channels per target with deadlines, pools and TLS. Request/response (unary) calls only; streaming is out of scope until a service needs it. Interceptors that carry `CustomHeaders` and MDC as gRPC metadata, map `SkillzException` to and from gRPC `Status`, and record metrics; health and reflection services; protobuf code generation through the Maven build. |
+| 2.6 | `springboard-grpc` | Planned | Built on Spring gRPC (D-021); first confirm its Spring Boot 4.2 support. Optional on both sides. **Server**: expose gRPC services next to (or instead of) HTTP, on their own port. **Client**: channels per target with deadlines, pools and TLS. Request/response (unary) calls only; streaming is out of scope until a service needs it. Interceptors that carry `CustomHeaders` and MDC as gRPC metadata, map `SpringboardException` to and from gRPC `Status`, and record metrics; health and reflection services; protobuf code generation through the Maven build. |
 
 ## 3. Release and CI
 
@@ -48,6 +48,6 @@ Status: `✅ Done` · `Next` · `Planned` · `Blocked (reason)`
 | Question | Affects |
 |---|---|
 | Keep the device/location headers in `CustomHeaders` as they are? | core, web |
-| Which trusted header the Skillz edge sets for the client IP (D-016) | web |
-| Skillz's token-type / principal model (D-017) | web, a future auth module |
-| Names: keep `SkillzException` and the `*AutoConfiguration` suffix? | all modules |
+| Which trusted header the edge (load balancer / CDN) sets for the client IP (D-016) | web |
+| The token-type / principal model (D-017) | web, a future auth module |
+| Names: keep `SpringboardException` and the `*AutoConfiguration` suffix? | all modules |

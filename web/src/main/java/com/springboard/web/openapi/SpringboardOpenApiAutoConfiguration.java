@@ -49,8 +49,8 @@ import io.swagger.v3.oas.models.servers.Server;
 @EnableConfigurationProperties(OpenApiConfig.class)
 public class SpringboardOpenApiAutoConfiguration {
 
-	static final String USER_ID_SCHEME = "skillzUserId";
-	static final String REQUEST_ID_SCHEME = "skillzRequestId";
+	static final String USER_ID_SCHEME = "userId";
+	static final String REQUEST_ID_SCHEME = "requestId";
 
 	private static final String RESPONSE_SCHEMA_NAME = "Response";
 	private static final String RESPONSE_SCHEMA_REF = "#/components/schemas/" + RESPONSE_SCHEMA_NAME;
@@ -58,7 +58,7 @@ public class SpringboardOpenApiAutoConfiguration {
 	@Bean
 	@ConditionalOnMissingBean
 	public OpenAPI springboardOpenApi(OpenApiConfig config,
-			@Value("${spring.application.name:skillz-service}") String appName,
+			@Value("${spring.application.name:springboard-service}") String appName,
 			@Value("${app.version:0.0.0}") String version) {
 		Info info = new Info()
 				.title(StringUtils.defaultIfBlank(config.getTitle(), appName))

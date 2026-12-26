@@ -4,7 +4,7 @@ Always on a service's classpath. Nothing in it needs a web server. Package root:
 
 ## Error model — `exception/`
 
-Every exception a service throws on purpose extends `SkillzException`, which carries an `ErrorCode` and the HTTP status it maps to. springboard-web turns any subclass into the error envelope with that status, so a new status needs a subclass, not a handler.
+Every exception a service throws on purpose extends `SpringboardException`, which carries an `ErrorCode` and the HTTP status it maps to. springboard-web turns any subclass into the error envelope with that status, so a new status needs a subclass, not a handler.
 
 | Class | Status | Thrown by |
 |---|---|---|
@@ -49,7 +49,7 @@ throw new NotFoundException(CashierErrorCode.WALLET_NOT_FOUND, userId, currency)
 A status springboard doesn't ship is a subclass:
 
 ```java
-public class InsufficientBalanceException extends SkillzException {
+public class InsufficientBalanceException extends SpringboardException {
     public InsufficientBalanceException(long available, long required) {
         super(402, CashierErrorCode.BALANCE_LOW, available, required);
     }
@@ -112,6 +112,19 @@ Both carry the caller's MDC. `Promise.all` rethrows the first failure wrapped in
 Virtual threads are on by default (`spring.threads.virtual.enabled=true`, see Defaults), so Spring's own executors use them too. Don't use `synchronized` around blocking calls: it pins the carrier thread; use `ReentrantLock`.
 
 `@EnableAsync` is on, and a `virtualThreadExecutor` bean exists for `@Async("virtualThreadExecutor")`. Never create fixed thread pools for this.
+
+## Ids — `utils/IdGenerator`
+
+A bean that mints ULIDs (26-char Crockford base32, e.g. `01KDC3V8Z6Q4M0X9T7R2N5B1HJ`): request ids for `X-Req-Id` and `@Scheduled` runs. They sort by creation millisecond, so logs and traces order by time.
+
+```java
+String id = idGenerator.generateId();
+```
+
+- Thread-safe without locks: each id is the clock plus `ThreadLocalRandom`, so virtual threads never contend. `ulid-creator`'s `Ulid` type does the encoding; its `UlidCreator.getUlid()` takes a global lock per id and isn't used.
+- Not monotonic within one millisecond, and the random part is not cryptographically secure. Use it for trace and correlation ids, never for tokens or secrets.
+- To parse or validate one: `com.github.f4b6a3.ulid.Ulid.from(id)`, `Ulid.isValid(id)`, `Ulid.from(id).getInstant()`.
+- Tests can replace the bean (`@ConditionalOnMissingBean`) or mock it to pin the value.
 
 ## JSON outside Spring MVC — `utils/DefaultObjectMapper`
 

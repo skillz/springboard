@@ -29,7 +29,7 @@ import tools.jackson.databind.ser.std.SimpleFilterProvider;
 public final class ProjectionSupport {
 
 	/** Shared filter id; carried by {@link ProjectionMixin} and looked up by the wire mapper. */
-	public static final String FILTER_ID = "skillzDtoProjection";
+	public static final String FILTER_ID = "springboardDtoProjection";
 
 	private ProjectionSupport() {}
 

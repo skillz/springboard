@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import lombok.RequiredArgsConstructor;
 
-class SkillzExceptionTest {
+class SpringboardExceptionTest {
 
 	@RequiredArgsConstructor
 	enum TestErrorCode implements ErrorCode {
@@ -28,7 +28,7 @@ class SkillzExceptionTest {
 	}
 
 	/** A service-defined status: no handler needed, the status travels with the exception. */
-	static class ConflictException extends SkillzException {
+	static class ConflictException extends SpringboardException {
 		ConflictException(ErrorCode errorCode, Object... args) {
 			super(409, errorCode, args);
 		}

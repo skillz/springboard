@@ -47,7 +47,7 @@ class SpringboardCoreAutoConfigurationTest {
 	void serviceBeansWin() {
 		IdGenerator fixed = new IdGenerator() {
 			@Override
-			public String generateRandomUUID() {
+			public String generateId() {
 				return "fixed";
 			}
 		};

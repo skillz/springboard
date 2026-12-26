@@ -1,6 +1,6 @@
 ---
 name: springboard-new-module
-description: Step-by-step checklist for adding a new opt-in springboard module (springboard-jpa, springboard-mongo, springboard-redis, springboard-kafka, springboard-http or any other) — module pom parented on springboard-build, the spring-boot-starter-logging and Tomcat exclusions the enforcer requires, depending on core only, registering the module in the root pom and in build/pom.xml dependencyManagement with ${springboard.version}, version pins, @AutoConfiguration classes with @Bean (no @ComponentScan, no @Component), AutoConfiguration.imports, the *DefaultsEnvironmentPostProcessor in spring.factories, SkillzException subclasses, CustomHeaders propagation, ApplicationContextRunner and round-trip tests, infrastructure-gated integration tests, and the docs to update. Use when creating, scaffolding or reviewing a new springboard module, or adding a new auto-configured feature to an existing one.
+description: Step-by-step checklist for adding a new opt-in springboard module (springboard-jpa, springboard-mongo, springboard-redis, springboard-kafka, springboard-http or any other) — module pom parented on springboard-build, the spring-boot-starter-logging and Tomcat exclusions the enforcer requires, depending on core only, registering the module in the root pom and in build/pom.xml dependencyManagement with ${springboard.version}, version pins, @AutoConfiguration classes with @Bean (no @ComponentScan, no @Component), AutoConfiguration.imports, the *DefaultsEnvironmentPostProcessor in spring.factories, SpringboardException subclasses, CustomHeaders propagation, ApplicationContextRunner and round-trip tests, infrastructure-gated integration tests, and the docs to update. Use when creating, scaffolding or reviewing a new springboard module, or adding a new auto-configured feature to an existing one.
 ---
 
 # Adding a module
@@ -28,7 +28,7 @@ The checklist for a new opt-in module such as `springboard-kafka`. `springboard-
 - Gate optional behaviour with conditions (`@ConditionalOnProperty`, `@ConditionalOnBean`, `@ConditionalOnClass`); use `@ConditionalOnMissingBean` where a service may replace the bean.
 - List the auto-configurations in `src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
 - Property defaults go in a `Springboard<Name>DefaultsEnvironmentPostProcessor` added last (lowest precedence), registered in `src/main/resources/META-INF/spring.factories`.
-- New exceptions extend `SkillzException` with their status, and get a `GlobalErrorCode` entry or a module error-code enum. No web handler is needed.
+- New exceptions extend `SpringboardException` with their status, and get a `GlobalErrorCode` entry or a module error-code enum. No web handler is needed.
 - Context propagation iterates `CustomHeaders.values()`; never hard-code header names.
 - Follow the repo conventions in [../CLAUDE.md](../../../CLAUDE.md).
 

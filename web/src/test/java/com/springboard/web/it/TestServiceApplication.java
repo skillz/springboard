@@ -15,7 +15,7 @@ import com.springboard.data.ResponseStatus;
 import com.springboard.domain.BaseDto;
 import com.springboard.exception.ErrorCode;
 import com.springboard.exception.NotFoundException;
-import com.springboard.exception.SkillzException;
+import com.springboard.exception.SpringboardException;
 import com.springboard.web.context.RequestContext;
 
 import jakarta.validation.Valid;
@@ -26,7 +26,7 @@ import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.SuperBuilder;
 
-/** A minimal service built the way a Skillz service would be, with springboard-web on the classpath. */
+/** A minimal service built the way a real service would be, with springboard-web on the classpath. */
 @SpringBootApplication
 public class TestServiceApplication {
 
@@ -44,7 +44,7 @@ public class TestServiceApplication {
 		}
 	}
 
-	static class ConflictException extends SkillzException {
+	static class ConflictException extends SpringboardException {
 		ConflictException() {
 			super(409, TestErrorCode.ITEM_CONFLICT);
 		}

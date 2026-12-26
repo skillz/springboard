@@ -24,7 +24,7 @@ public final class MdcSchedulingTaskDecorator implements TaskDecorator {
 			String key = CustomHeaders.REQUEST_ID_HEADER.getKey();
 			boolean owns = MDC.get(key) == null;
 			if (owns) {
-				MDC.put(key, idGenerator.generateRandomUUID());
+				MDC.put(key, idGenerator.generateId());
 			}
 			try {
 				runnable.run();

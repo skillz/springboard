@@ -17,9 +17,9 @@ Request-scoped, filled before any controller runs. Inject it wherever caller ide
 
 | Getter | Source | When absent |
 |---|---|---|
-| `getRequestId()` | `X-Req-Id` | Minted (UUID) and echoed on the response |
-| `getUserId()` | `X-User-Id`, parsed as `Long` | `null` (also when not numeric) |
-| `getTenantId()` | `X-Tenant-Id`, parsed as `Long` | `null` (also when not numeric) |
+| `getRequestId()` | `X-Req-Id`, kept only when at most 64 chars of `A-Z a-z 0-9 . _ : -` | Minted as a ULID by `IdGenerator` (also when the sent value is rejected) and echoed on the response |
+| `getUserId()` | `X-User-Id`, parsed as `Long` | `null` (also when not numeric or out of `Long` range) |
+| `getTenantId()` | `X-Tenant-Id`, parsed as `Long` | `null` (also when not numeric or out of `Long` range) |
 | `getIdempotencyKey()` | `X-Idempotency-Key`, trimmed | `null` (also when blank) |
 | `getIpAddress()` | `Forwarded: for=` (RFC 7239), else the transport address | `null` |
 | `getPlatform()`, `getAppVersion()`, `getBuildNumber()`, `getOsVersion()`, `getDeviceModel()`, `getDeviceId()` | Device headers | `null` |
@@ -56,7 +56,7 @@ Every failure returns `{"s":0,"m":"<message>"}`.
 
 | Exception | Status | `m` |
 |---|---|---|
-| Any `SkillzException` | The status it carries | `userMessage()` of its `ErrorCode` |
+| Any `SpringboardException` | The status it carries | `userMessage()` of its `ErrorCode` |
 | `MethodArgumentNotValidException` (`@Valid`) | 400 | `field: reason` of the first error, e.g. `body.name: must not be blank` |
 | `HttpMessageNotReadableException` (malformed JSON) | 400 | Fixed text |
 | Spring MVC 4xx errors (unknown path, wrong method, unsupported media type) | Their own status | Spring's detail |

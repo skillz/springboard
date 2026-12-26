@@ -3,6 +3,7 @@ package com.springboard.web.interceptor;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
@@ -39,6 +40,9 @@ public class RequestInterceptor extends OncePerRequestFilter {
 	private static final String FORWARDED_HEADER = "Forwarded";
 	private static final String FORWARDED_FOR_DIRECTIVE = "for=";
 	private static final List<String> BODY_LOG_EXCLUDED_PATHS = List.of("/actuator/**", "/health", "/ready");
+	/** Fits UUIDs, ULIDs and typical gateway ids; anything else is replaced, so it can't bloat or forge log lines. */
+	private static final int MAX_REQUEST_ID_LENGTH = 64;
+	private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
 	private final AntPathMatcher pathMatcher = new AntPathMatcher();
 	private final RequestContext requestContext;
@@ -64,8 +68,8 @@ public class RequestInterceptor extends OncePerRequestFilter {
 	}
 
 	private void populateIdentityHeaders(HttpServletRequest request, HttpServletResponse response) {
-		String requestId = StringUtils.defaultIfBlank(
-				request.getHeader(CustomHeaders.REQUEST_ID_HEADER.getKey()), idGenerator.generateRandomUUID());
+		String callerRequestId = request.getHeader(CustomHeaders.REQUEST_ID_HEADER.getKey());
+		String requestId = isAcceptableRequestId(callerRequestId) ? callerRequestId : idGenerator.generateId();
 		Long userId = parseId(request.getHeader(CustomHeaders.USER_ID_HEADER.getKey()));
 		Long tenantId = parseId(request.getHeader(CustomHeaders.TENANT_ID_HEADER.getKey()));
 		String idempotencyKey = StringUtils.trimToNull(request.getHeader(CustomHeaders.IDEMPOTENCY_KEY.getKey()));
@@ -96,15 +100,28 @@ public class RequestInterceptor extends OncePerRequestFilter {
 			switch (header.getGroup()) {
 				case DEVICE -> requestContext.putDeviceContext(header, value);
 				case LOCATION -> requestContext.putLocationContext(header, value);
-				case IDENTITY -> throw new IllegalStateException("identity header in generic loop: " + header);
 			}
 			MDC.put(header.getKey(), value);
 		}
 	}
 
-	/** A numeric id header as {@code Long}; absent or non-numeric reads {@code null}. */
+	/** A caller-sent request id is kept only when short and made of safe characters. */
+	private boolean isAcceptableRequestId(String requestId) {
+		return requestId != null
+				&& requestId.length() <= MAX_REQUEST_ID_LENGTH
+				&& REQUEST_ID_PATTERN.matcher(requestId).matches();
+	}
+
+	/** A numeric id header as {@code Long}; absent, non-numeric or out-of-range reads {@code null}. */
 	private Long parseId(String raw) {
-		return StringUtils.isNumeric(raw) ? Long.valueOf(raw) : null;
+		if (!StringUtils.isNumeric(raw)) {
+			return null;
+		}
+		try {
+			return Long.valueOf(raw);
+		} catch (NumberFormatException outOfRange) {
+			return null;
+		}
 	}
 
 	private void putIfPresent(String key, String value) {

@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import com.springboard.data.Response;
 import com.springboard.data.ResponseStatus;
 import com.springboard.exception.GlobalErrorCode;
-import com.springboard.exception.SkillzException;
+import com.springboard.exception.SpringboardException;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -22,7 +22,7 @@ import lombok.extern.slf4j.Slf4j;
  * Turns every exception into the standard {@code Response} envelope ({@code s=0}, {@code m}
  * the user message).
  *
- * <p>Any {@link SkillzException} maps to the status it carries, so a service gets a new
+ * <p>Any {@link SpringboardException} maps to the status it carries, so a service gets a new
  * status by subclassing, not by writing a handler. Spring MVC's own errors (unknown path,
  * wrong method, unsupported media type) keep their status. Anything else is a 500.
  *
@@ -35,8 +35,8 @@ import lombok.extern.slf4j.Slf4j;
 @Order(Ordered.LOWEST_PRECEDENCE)
 public class GlobalExceptionInterceptor {
 
-	@ExceptionHandler(SkillzException.class)
-	public ResponseEntity<Response<?>> handleSkillzException(SkillzException e) {
+	@ExceptionHandler(SpringboardException.class)
+	public ResponseEntity<Response<?>> handleSpringboardException(SpringboardException e) {
 		if (e.getHttpStatus() >= 500) {
 			log.error("{}: {}", e.getClass().getSimpleName(), e.getMessage(), e);
 		} else {
