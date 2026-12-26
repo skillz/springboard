@@ -45,6 +45,8 @@ public class RequestInterceptor extends OncePerRequestFilter {
 	private static final List<String> BODY_LOG_EXCLUDED_PATHS = List.of("/actuator/**", "/health", "/ready");
 	/** Fits UUIDs, ULIDs and typical gateway ids; anything else is replaced, so it can't bloat or forge log lines. */
 	private static final int MAX_REQUEST_ID_LENGTH = 64;
+	/** MDC lands in every log line of the request, so a header value is cut to this many characters there. */
+	static final int MAX_MDC_VALUE_LENGTH = 256;
 	private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
 	private final AntPathMatcher pathMatcher = new AntPathMatcher();
@@ -120,7 +122,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 		requestContext.setIpAddress(ipAddress);
 	}
 
-	/** Device and location headers: stored verbatim in RequestContext and mirrored into MDC. */
+	/** Device and location headers: stored verbatim in RequestContext and mirrored, capped, into MDC. */
 	private void populateContextHeaders(HttpServletRequest request) {
 		for (CustomHeaders header : CustomHeaders.values()) {
 			String value = request.getHeader(header.getKey());
@@ -131,7 +133,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 				case DEVICE -> requestContext.putDeviceContext(header, value);
 				case LOCATION -> requestContext.putLocationContext(header, value);
 			}
-			MDC.put(header.getKey(), value);
+			MDC.put(header.getKey(), StringUtils.truncate(value, MAX_MDC_VALUE_LENGTH));
 		}
 	}
 
@@ -156,7 +158,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 
 	private void putIfPresent(String key, String value) {
 		if (value != null) {
-			MDC.put(key, value);
+			MDC.put(key, StringUtils.truncate(value, MAX_MDC_VALUE_LENGTH));
 		}
 	}
 

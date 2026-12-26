@@ -232,6 +232,27 @@ class RequestInterceptorTest {
 	}
 
 	@Test
+	void longHeaderValues_areCappedInMdc_butKeptWholeInRequestContext() throws Exception {
+		String huge = "x".repeat(7_000);
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("x-device-id", huge);
+		request.addHeader("X-Idempotency-Key", huge);
+		request.addHeader("Forwarded", "for=" + huge);
+		Map<String, String> mdcDuringRequest = new HashMap<>();
+		FilterChain capturing = (req, res) -> mdcDuringRequest.putAll(MDC.getCopyOfContextMap());
+
+		interceptor.doFilter(request, new MockHttpServletResponse(), capturing);
+
+		String capped = "x".repeat(RequestInterceptor.MAX_MDC_VALUE_LENGTH);
+		assertThat(mdcDuringRequest)
+				.containsEntry(CustomHeaders.DEVICE_ID_HEADER.getKey(), capped)
+				.containsEntry(CustomHeaders.IDEMPOTENCY_KEY.getKey(), capped)
+				.containsEntry(RequestInterceptor.CLIENT_IP_MDC_KEY, capped);
+		assertThat(requestContext.getDeviceId()).isEqualTo(huge);
+		assertThat(requestContext.getIdempotencyKey()).isEqualTo(huge);
+	}
+
+	@Test
 	void mdcIsClearedAfterRequest_evenWhenChainThrows() throws Exception {
 		FilterChain failing = (req, res) -> {
 			throw new IllegalStateException("boom");
