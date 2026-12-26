@@ -123,7 +123,7 @@ Why springboard is built the way it is. Each entry records the decision, the alt
 - **Rationale:** Behind a load balancer `X-Forwarded-For` can carry an internal hop or a spoofed value. Revisit if the Skillz edge sets a different trusted header.
 
 ## D-017 · 2026-12-21 · Identity- and money-specific pieces of the previous framework not carried over
-**Status:** Accepted
+**Status:** Accepted · money half superseded by D-026
 
 - **Decision:** No token-type header or principal types, and no currency-conversion helpers, in the foundation.
 - **Alternatives:** Port them as-is.
@@ -184,3 +184,10 @@ Why springboard is built the way it is. Each entry records the decision, the alt
 - **Decision:** `IdGenerator.generateId()` (was `generateRandomUUID()`) returns a ULID. The 48-bit timestamp comes from `System.currentTimeMillis()` and the 80 random bits from `ThreadLocalRandom`; `ulid-creator`'s `Ulid` type only encodes them. Ids are not monotonic within a millisecond.
 - **Alternatives:** (a) Keep `UUID.randomUUID()` (unsortable, and `SecureRandom` per call). (b) `UlidCreator.getUlid()` / `getMonotonicUlid()` (one `ReentrantLock` shared by every caller, `SecureRandom` by default). (c) Hand-roll the Crockford encoding too.
 - **Rationale:** Ids that sort by time make logs and traces easier to follow. Request ids are minted on every request and scheduled run, so a shared lock would serialise virtual threads under load; with `ThreadLocalRandom` there is no shared state. Trace ids need uniqueness, not unpredictability, so a non-secure generator is enough. Reusing the library's `Ulid` keeps encoding, parsing and validation out of springboard's code.
+
+## D-026 · 2026-12-26 · Currency conversion helpers in core, on `BigDecimal`
+**Status:** Accepted · supersedes the money half of D-017; the token-type half stands
+
+- **Decision:** `springboard-core` ships `CurrencyUtil` (minor ↔ major units) and `SupportedCurrency`. Major units are `BigDecimal`; minor units are `Long`. `toMinor` rounds half-up and throws on `Long` overflow; `null` converts to `null`. `SupportedCurrency` lists USD only, with fraction digits from ISO 4217; USD is the default.
+- **Alternatives:** (a) Port the previous framework's version as is (`Double` major units; USD, INR, JPY). (b) Accept any `java.util.Currency` instead of an enum. (c) Leave money to each service (D-017).
+- **Rationale:** Services need the same conversion, and hand-rolled `/ 100.0` drifts. `double` can't hold most decimal amounts exactly, so sums and comparisons of major amounts could be off by a cent; `BigDecimal` can. USD is the only currency in use; the enum grows when a service needs another.

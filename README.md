@@ -28,7 +28,7 @@ That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step b
 | Artifact | How a service gets it | What it brings |
 |---|---|---|
 | `springboard-parent` | `<parent>` | Pins, compiler + Lombok/MapStruct processors, Logback/Tomcat ban, JaCoCo, test stack, and `springboard-core` |
-| `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SpringboardException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `MetricsClient`, MDC propagation — [docs/core.md](docs/core.md) |
+| `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SpringboardException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `CurrencyUtil`, `MetricsClient`, MDC propagation — [docs/core.md](docs/core.md) |
 | `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [docs/web.md](docs/web.md) |
 
 Planned: `springboard-jpa`, `springboard-mongo`, `springboard-redis`, `springboard-kafka`, `springboard-http`.

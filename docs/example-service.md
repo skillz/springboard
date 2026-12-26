@@ -294,7 +294,7 @@ A failure, e.g. no `X-User-Id`:
 | `BaseRequest`, `BaseResponse`, `Response`, `ResponseStatus`, `Pagination` | `com.springboard.data.*` |
 | `BaseDto`, `BaseMapper` | `com.springboard.domain.*` |
 | `CustomHeaders`, `MDCContext` | `com.springboard.context.*` |
-| `Promise`, `DefaultObjectMapper`, `IdGenerator` | `com.springboard.utils.*` |
+| `Promise`, `DefaultObjectMapper`, `IdGenerator`, `CurrencyUtil`, `SupportedCurrency` | `com.springboard.utils.*` |
 | `MetricsClient` | `com.springboard.metrics.MetricsClient` |
 | `RequestContext` (springboard-web) | `com.springboard.web.context.RequestContext` |
 | Jackson annotations (`@JsonProperty`, …) | `com.fasterxml.jackson.annotation.*` |
