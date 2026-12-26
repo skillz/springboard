@@ -34,6 +34,12 @@ class SpringboardExceptionTest {
 		}
 	}
 
+	static class ServerException extends SpringboardException {
+		ServerException(ErrorCode errorCode, Object... args) {
+			super(502, errorCode, args);
+		}
+	}
+
 	@Test
 	void messageIsDebugTemplate_userMessageIsClientCopy() {
 		NotFoundException e = new NotFoundException(TestErrorCode.WALLET_NOT_FOUND, 42L);
@@ -71,6 +77,34 @@ class SpringboardExceptionTest {
 		assertThat(e.getCause()).isSameAs(cause);
 		assertThat(e.getMessage()).isEqualTo("object parser error: bad token");
 		assertThat(e.getHttpStatus()).isEqualTo(500);
+	}
+
+	@Test
+	void clientError_skipsTheStackTrace_serverErrorKeepsIt() {
+		assertThat(new NotFoundException(TestErrorCode.WALLET_NOT_FOUND, 7L).getStackTrace()).isEmpty();
+		assertThat(new ConflictException(TestErrorCode.CONFLICT, "row").getStackTrace()).isEmpty();
+		assertThat(new ServerException(TestErrorCode.CONFLICT, "row").getStackTrace()).isNotEmpty();
+	}
+
+	@Test
+	void clientError_stillCarriesItsCause_withTheCausesTrace() {
+		IllegalStateException cause = new IllegalStateException("root");
+
+		SpringboardException e = new SpringboardException(422, TestErrorCode.CONFLICT, cause, "row") {
+		};
+
+		assertThat(e.getStackTrace()).isEmpty();
+		assertThat(e.getCause()).isSameAs(cause);
+		assertThat(e.getCause().getStackTrace()).isNotEmpty();
+	}
+
+	@Test
+	void templateThatDoesNotFitTheArgs_fallsBackToCodeAndArgs_insteadOfThrowing() {
+		NotFoundException e = new NotFoundException(TestErrorCode.WALLET_NOT_FOUND, "not-a-number");
+
+		assertThat(e.getHttpStatus()).isEqualTo(404);
+		assertThat(e.getMessage()).isEqualTo("WALLET_NOT_FOUND [not-a-number]");
+		assertThat(e.userMessage()).isEqualTo("We couldn't find that wallet.");
 	}
 
 	@Test
