@@ -3,6 +3,7 @@ package com.springboard.web.interceptor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -11,15 +12,19 @@ import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.MDC;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.util.WebUtils;
 
 import com.springboard.context.CustomHeaders;
 import com.springboard.utils.IdGenerator;
 import com.springboard.web.context.RequestContext;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 
 class RequestInterceptorTest {
@@ -238,5 +243,45 @@ class RequestInterceptorTest {
 		}
 
 		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = DispatcherType.class, names = { "ASYNC", "ERROR" })
+	void redispatch_restoresTheRequestsMdc_withoutMintingANewId(DispatcherType dispatcherType) throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("X-User-Id", "42");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		interceptor.doFilter(request, response, new MockFilterChain());
+		redispatchAs(request, dispatcherType);
+		Map<String, String> mdcDuringRedispatch = new HashMap<>();
+
+		interceptor.doFilter(request, response, (req, res) -> mdcDuringRedispatch.putAll(MDC.getCopyOfContextMap()));
+
+		assertThat(mdcDuringRedispatch)
+				.containsEntry(CustomHeaders.REQUEST_ID_HEADER.getKey(), "minted-id")
+				.containsEntry(CustomHeaders.USER_ID_HEADER.getKey(), "42");
+		verify(idGenerator, times(1)).generateId();
+		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	@Test
+	void errorDispatch_ofARequestThisFilterNeverSaw_getsItsOwnRequestId() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		redispatchAs(request, DispatcherType.ERROR);
+		Map<String, String> mdcDuringDispatch = new HashMap<>();
+
+		interceptor.doFilter(request, new MockHttpServletResponse(),
+				(req, res) -> mdcDuringDispatch.putAll(MDC.getCopyOfContextMap()));
+
+		assertThat(mdcDuringDispatch).containsEntry(CustomHeaders.REQUEST_ID_HEADER.getKey(), "minted-id");
+		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	/** As the container does: an error dispatch also carries the error request attributes. */
+	private void redispatchAs(MockHttpServletRequest request, DispatcherType dispatcherType) {
+		request.setDispatcherType(dispatcherType);
+		if (dispatcherType == DispatcherType.ERROR) {
+			request.setAttribute(WebUtils.ERROR_REQUEST_URI_ATTRIBUTE, "/test/boom");
+		}
 	}
 }

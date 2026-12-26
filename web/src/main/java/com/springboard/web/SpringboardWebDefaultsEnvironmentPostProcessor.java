@@ -12,7 +12,9 @@ import org.springframework.core.env.MapPropertySource;
  * Lowest-precedence defaults for what springboard-web brings: the Swagger UI at {@code /docs}
  * with consistent behaviour across services, and a latency histogram for inbound HTTP so p95/p99
  * can be derived. A service's own config wins over all of them. To hide the docs in an
- * environment, set {@code springdoc.swagger-ui.enabled=false} there.
+ * environment, set both {@code springdoc.api-docs.enabled=false} (the spec at {@code /v3/api-docs})
+ * and {@code springdoc.swagger-ui.enabled=false} (the UI) there: the UI flag alone leaves the spec
+ * served.
  */
 public class SpringboardWebDefaultsEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
@@ -31,6 +33,8 @@ public class SpringboardWebDefaultsEnvironmentPostProcessor implements Environme
 		defaults.put("springdoc.swagger-ui.deep-linking", true);
 		defaults.put("springdoc.show-actuator", false);
 		defaults.put("springdoc.paths-to-exclude", "/error");
+		// springdoc builds and caches one spec per Accept-Language; one locale means one build.
+		defaults.put("springdoc.allowed-locales", "en");
 		defaults.put("management.metrics.distribution.percentiles-histogram.http.server.requests", true);
 
 		environment.getPropertySources().addLast(new MapPropertySource(PROPERTY_SOURCE_NAME, defaults));

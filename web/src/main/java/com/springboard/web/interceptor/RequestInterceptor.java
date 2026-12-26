@@ -3,6 +3,7 @@ package com.springboard.web.interceptor;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
@@ -35,6 +36,8 @@ import lombok.extern.slf4j.Slf4j;
 public class RequestInterceptor extends OncePerRequestFilter {
 
 	static final String CLIENT_IP_MDC_KEY = "clientIp";
+	/** The request's MDC, kept so its async and error redispatches log with the same ids. */
+	static final String MDC_ATTRIBUTE = RequestInterceptor.class.getName() + ".MDC";
 
 	private static final int BODY_CACHE_LIMIT_BYTES = 64 * 1024;
 	private static final String FORWARDED_HEADER = "Forwarded";
@@ -48,9 +51,24 @@ public class RequestInterceptor extends OncePerRequestFilter {
 	private final RequestContext requestContext;
 	private final IdGenerator idGenerator;
 
+	/** Async and error dispatches run with the request's MDC, so their log lines carry its ids. */
+	@Override
+	protected boolean shouldNotFilterAsyncDispatch() {
+		return false;
+	}
+
+	@Override
+	protected boolean shouldNotFilterErrorDispatch() {
+		return false;
+	}
+
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
 			throws ServletException, IOException {
+		if (request.getAttribute(MDC_ATTRIBUTE) instanceof Map<?, ?> snapshot) {
+			redispatchWithMdc(request, response, filterChain, snapshot);
+			return;
+		}
 		boolean logBody = log.isDebugEnabled() && !isExcludedFromBodyLog(request.getRequestURI());
 		HttpServletRequest effectiveRequest = logBody
 				? new ContentCachingRequestWrapper(request, BODY_CACHE_LIMIT_BYTES)
@@ -58,11 +76,23 @@ public class RequestInterceptor extends OncePerRequestFilter {
 		try {
 			populateIdentityHeaders(request, response);
 			populateContextHeaders(request);
+			request.setAttribute(MDC_ATTRIBUTE, MDC.getCopyOfContextMap());
 			filterChain.doFilter(effectiveRequest, response);
 		} finally {
 			if (logBody) {
 				logIncomingRequest((ContentCachingRequestWrapper) effectiveRequest);
 			}
+			MDC.clear();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private void redispatchWithMdc(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain,
+			Map<?, ?> snapshot) throws ServletException, IOException {
+		try {
+			MDC.setContextMap((Map<String, String>) snapshot);
+			filterChain.doFilter(request, response);
+		} finally {
 			MDC.clear();
 		}
 	}

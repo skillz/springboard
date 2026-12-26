@@ -107,6 +107,23 @@ class SpringboardWebIntegrationTest {
 	}
 
 	@Test
+	void asyncFailure_isAnsweredWithTheEnvelope_andTheRequestId() throws Exception {
+		HttpResponse<String> response = get("/test/async-boom");
+
+		assertThat(response.statusCode()).isEqualTo(500);
+		assertThat(response.headers().firstValue("X-Req-Id")).isPresent();
+		assertThat(json(response).get("s").asInt()).isZero();
+	}
+
+	@Test
+	void framework5xx_keepsItsStatus() throws Exception {
+		HttpResponse<String> response = get("/test/unavailable");
+
+		assertThat(response.statusCode()).isEqualTo(503);
+		assertThat(response.body()).doesNotContain("maintenance");
+	}
+
+	@Test
 	void frameworkErrors_keepTheirStatus() throws Exception {
 		assertThat(get("/no/such/path").statusCode()).isEqualTo(404);
 		assertThat(post("/test/context", "{}").statusCode()).isEqualTo(405);
@@ -156,6 +173,15 @@ class SpringboardWebIntegrationTest {
 		assertThat(spec.at("/components/schemas/Response").isMissingNode()).isFalse();
 		assertThat(spec.at("/paths/~1test~1me/get/responses/404").isMissingNode()).isFalse();
 		assertThat(response.body()).contains("X-Idempotency-Key", "X-Device-Id");
+	}
+
+	@Test
+	void openApi_anyAcceptLanguage_getsTheSameSpec() throws Exception {
+		HttpResponse<String> english = get("/v3/api-docs", "Accept-Language", "en");
+		HttpResponse<String> other = get("/v3/api-docs", "Accept-Language", "xx-YY");
+
+		assertThat(other.statusCode()).isEqualTo(200);
+		assertThat(json(other)).isEqualTo(json(english));
 	}
 
 	@Test
