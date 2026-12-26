@@ -49,6 +49,19 @@ class MetricsClientTest {
 	}
 
 	@Test
+	void nullTagValue_isRecordedAsNone_insteadOfFailingTheCaller() {
+		String channel = null;
+		String[] tags = { "channel", channel, "outcome", "ok" };
+
+		client.incrementCounter("otp.issued", tags);
+		client.recordTimer("otp.latency", Duration.ofMillis(5), tags);
+
+		assertThat(registry.get("otp.issued").tags("channel", "none", "outcome", "ok").counter().count()).isEqualTo(1.0);
+		assertThat(registry.get("otp.latency").tag("channel", "none").timer().count()).isEqualTo(1);
+		assertThat(tags[1]).as("the caller's array is left as it was").isNull();
+	}
+
+	@Test
 	void oddTagCount_isRejected() {
 		assertThatThrownBy(() -> client.incrementCounter("x", "only-key"))
 				.isInstanceOf(IllegalArgumentException.class)
