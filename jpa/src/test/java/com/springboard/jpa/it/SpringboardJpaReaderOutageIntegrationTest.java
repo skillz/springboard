@@ -40,9 +40,8 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * What a service sees when its reader is unavailable. Writer and reader are separate containers;
  * the reader is paused (hung host: TCP accepted, no reply) or stopped (connection refused).
- * To keep the test fast the reader's Hikari {@code connection-timeout} is cut to
- * {@value #READER_CONNECTION_TIMEOUT_MS} ms (default 30 s) and its socket timeout to
- * {@value #READER_SOCKET_TIMEOUT_S} s (springboard default 30 s).
+ * The reader runs on springboard's defaults (connection-timeout {@value #READER_CONNECTION_TIMEOUT_MS} ms),
+ * except its socket timeout, cut to {@value #READER_SOCKET_TIMEOUT_S} s (default 30 s) to keep the test fast.
  */
 @Slf4j
 @Testcontainers(disabledWithoutDocker = true)
@@ -50,8 +49,11 @@ import lombok.extern.slf4j.Slf4j;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SpringboardJpaReaderOutageIntegrationTest {
 
+	/** springboard's default for the reader. */
 	private static final long READER_CONNECTION_TIMEOUT_MS = 2_000;
 	private static final int READER_SOCKET_TIMEOUT_S = 3;
+	/** The reader's health probe is capped at 1 s; the rest is slack for a loaded CI machine. */
+	private static final Duration HEALTH_ANSWERS_WITHIN = Duration.ofMillis(1_500);
 
 	@Container
 	static final PostgreSQLContainer WRITER = new PostgreSQLContainer("postgres:17-alpine");
@@ -65,7 +67,6 @@ class SpringboardJpaReaderOutageIntegrationTest {
 		registry.add("spring.datasource.username", WRITER::getUsername);
 		registry.add("spring.datasource.password", WRITER::getPassword);
 		registry.add("springboard.datasource.reader.url", READER::getJdbcUrl);
-		registry.add("springboard.datasource.reader.hikari.connection-timeout", () -> READER_CONNECTION_TIMEOUT_MS);
 		registry.add("springboard.datasource.reader.hikari.data-source-properties.socketTimeout", () -> READER_SOCKET_TIMEOUT_S);
 	}
 
@@ -133,6 +134,15 @@ class SpringboardJpaReaderOutageIntegrationTest {
 		assertThat(onWriter).isPositive();
 	}
 
+	private Status timedReaderHealth() {
+		long start = System.nanoTime();
+		Status status = ((HealthIndicator) dbHealth.getContributor("reader")).health().getStatus();
+		Duration took = Duration.ofNanos(System.nanoTime() - start);
+		log.info("Reader health {} after {} ms", status, took.toMillis());
+		assertThat(took).as("health must answer before a load balancer's probe times out").isLessThan(HEALTH_ANSWERS_WITHIN);
+		return status;
+	}
+
 	/** Reader failures surface at the first statement (the connection is fetched lazily), not at begin. */
 	private Duration timeFailedRead(String expectedMessage) {
 		long start = System.nanoTime();
@@ -161,9 +171,11 @@ class SpringboardJpaReaderOutageIntegrationTest {
 
 			Duration failedAfter = timeFailedRead("reader - Connection is not available");
 
-			// Validating the dead idle connection takes Hikari's validation-timeout (5 s), which
-			// outlasts the 2 s connection-timeout; with defaults the wait is up to 30 s.
-			assertThat(failedAfter).isBetween(Duration.ofMillis(READER_CONNECTION_TIMEOUT_MS), Duration.ofSeconds(10));
+			// The dead idle connections are validated within 1 s each, inside the 2 s connection-timeout;
+			// at Hikari's 5 s validation default this read took 5 s.
+			assertThat(failedAfter).isBetween(Duration.ofMillis(READER_CONNECTION_TIMEOUT_MS - 200),
+					Duration.ofMillis(READER_CONNECTION_TIMEOUT_MS + 1_000));
+			assertThat(timedReaderHealth()).isEqualTo(Status.UNKNOWN);
 			assertWriterStillServes();
 		});
 	}
@@ -223,14 +235,15 @@ class SpringboardJpaReaderOutageIntegrationTest {
 			// Idle connections fail validation and are evicted; new ones are refused until connection-timeout.
 			sleepQuietly(Duration.ofSeconds(1));
 			Duration noConnection = timeFailedRead("reader - Connection is not available");
-			assertThat(noConnection).isBetween(Duration.ofMillis(READER_CONNECTION_TIMEOUT_MS - 200), Duration.ofSeconds(10));
+			assertThat(noConnection).isBetween(Duration.ofMillis(READER_CONNECTION_TIMEOUT_MS - 200),
+					Duration.ofMillis(READER_CONNECTION_TIMEOUT_MS + 1_000));
 
 			assertWriterStillServes();
 			Long viaNoTransaction = jdbcTemplate.queryForObject("select count(*) from wallet", Long.class);
 			assertThat(viaNoTransaction).isPositive();
 
 			Status writer = ((HealthIndicator) dbHealth.getContributor("writer")).health().getStatus();
-			Status reader = ((HealthIndicator) dbHealth.getContributor("reader")).health().getStatus();
+			Status reader = timedReaderHealth();
 			assertThat(writer).isEqualTo(Status.UP);
 			assertThat(reader).isEqualTo(Status.UNKNOWN);
 			assertThat(StatusAggregator.getDefault().getAggregateStatus(writer, reader))

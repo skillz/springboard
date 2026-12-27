@@ -2,20 +2,33 @@ package com.springboard.web.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
+import org.eclipse.jetty.server.AbstractConnector;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.jetty.JettyWebServer;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 
 import com.github.f4b6a3.ulid.Ulid;
 import com.springboard.utils.DefaultObjectMapper;
+
+import jakarta.servlet.ServletContext;
 
 import tools.jackson.databind.JsonNode;
 
@@ -54,6 +67,24 @@ class SpringboardWebIntegrationTest {
 	@Test
 	void runsOnJetty() {
 		assertThat(context.getWebServer().getClass().getSimpleName()).startsWith("Jetty");
+	}
+
+	@Test
+	void jetty_admits10kRequestsAtOnce_onVirtualThreads_andKeepsIdleConnectionsFor65s() {
+		Server server = ((JettyWebServer) context.getWebServer()).getServer();
+
+		assertThat(server.getThreadPool()).isInstanceOfSatisfying(VirtualThreadPool.class,
+				pool -> assertThat(pool.getMaxThreads()).isEqualTo(10_000));
+		assertThat(((AbstractConnector) server.getConnectors()[0]).getIdleTimeout()).isEqualTo(65_000);
+	}
+
+	@Test
+	void requestContextFilter_runsOnce_springboardsOwn() {
+		ServletContext servletContext = ((ServletWebServerApplicationContext) context).getServletContext();
+
+		assertThat(servletContext.getFilterRegistrations().keySet())
+				.contains("springboardRequestContextFilter")
+				.doesNotContain("requestContextFilter");
 	}
 
 	@Test
@@ -143,6 +174,67 @@ class SpringboardWebIntegrationTest {
 
 		assertThat(response.statusCode()).isEqualTo(400);
 		assertThat(json(response).get("m").asString()).isEqualTo("limit: must be less than or equal to 100");
+	}
+
+	/** A valid item request whose JSON is exactly {@code bytes} long. */
+	private String itemRequestOfSize(int bytes) {
+		String envelope = "{\"b\":{\"name\":\"\"}}";
+		return envelope.replace("\"\"}}", "\"" + "x".repeat(bytes - envelope.length()) + "\"}}");
+	}
+
+	/**
+	 * Sends {@code body} chunked (no {@code Content-Length}) over a raw socket and returns the status
+	 * line. The body is written on another thread: the server answers and closes once it stops reading.
+	 */
+	private String postChunkedStatusLine(String path, String body) throws Exception {
+		try (Socket socket = new Socket("localhost", context.getWebServer().getPort())) {
+			socket.setSoTimeout(10_000);
+			OutputStream out = socket.getOutputStream();
+			out.write(("POST " + path + " HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+					+ "Transfer-Encoding: chunked\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+			byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+			Thread writer = Thread.ofVirtual().start(() -> {
+				try {
+					for (int offset = 0; offset < bytes.length; offset += 8192) {
+						int length = Math.min(8192, bytes.length - offset);
+						out.write((Integer.toHexString(length) + "\r\n").getBytes(StandardCharsets.US_ASCII));
+						out.write(bytes, offset, length);
+						out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+					}
+					out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+				}
+				catch (IOException e) {
+					// the server stopped reading and closed the connection
+				}
+			});
+			String statusLine = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))
+					.readLine();
+			writer.join(Duration.ofSeconds(10));
+			return statusLine;
+		}
+	}
+
+	@Test
+	void bodyUpToTheLimit_isAccepted() throws Exception {
+		HttpResponse<String> response = post("/test/items", itemRequestOfSize(2 * 1024 * 1024));
+
+		assertThat(response.statusCode()).isEqualTo(200);
+	}
+
+	@Test
+	void bodyOverTheLimit_is413_beforeItIsRead() throws Exception {
+		HttpResponse<String> response = post("/test/items", itemRequestOfSize(2 * 1024 * 1024 + 1));
+
+		assertThat(response.statusCode()).isEqualTo(413);
+	}
+
+	/**
+	 * Without a {@code Content-Length} the limit is only known to be passed while Jackson reads, so the
+	 * error reaches the handler as an unreadable body: 400. Reading still stops at the limit.
+	 */
+	@Test
+	void chunkedBodyOverTheLimit_stopsBeingReadAtTheLimit_andIs400() throws Exception {
+		assertThat(postChunkedStatusLine("/test/items", itemRequestOfSize(3 * 1024 * 1024))).startsWith("HTTP/1.1 400");
 	}
 
 	@Test

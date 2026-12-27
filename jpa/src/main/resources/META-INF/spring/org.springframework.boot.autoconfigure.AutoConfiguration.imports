@@ -1,1 +1,2 @@
 com.springboard.jpa.datasource.SpringboardReaderDataSourceAutoConfiguration
+com.springboard.jpa.flyway.SpringboardFlywayAutoConfiguration

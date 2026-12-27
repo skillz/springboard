@@ -90,6 +90,7 @@ The one sanctioned nesting is a transport with genuinely separate capabilities: 
 |---|---|---|
 | core | `config.SpringboardCoreAutoConfiguration` | `config.SpringboardCoreDefaultsEnvironmentPostProcessor` |
 | web | `web.SpringboardWebAutoConfiguration`, `web.openapi.SpringboardOpenApiAutoConfiguration` | `web.SpringboardWebDefaultsEnvironmentPostProcessor` |
+| jpa | `jpa.datasource.SpringboardReaderDataSourceAutoConfiguration`, `jpa.flyway.SpringboardFlywayAutoConfiguration` | `jpa.SpringboardJpaDefaultsEnvironmentPostProcessor` |
 
 ## Stack choices
 

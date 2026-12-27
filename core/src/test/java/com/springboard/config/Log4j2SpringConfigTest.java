@@ -71,10 +71,10 @@ class Log4j2SpringConfigTest {
 	}
 
 	@Test
-	void asyncRingBuffer_holds256kEvents() {
+	void asyncRingBuffer_holds64kEvents() {
 		AsyncLoggerContext context = (AsyncLoggerContext) LogManager.getContext(false);
 
-		assertThat(context.createRingBufferAdmin().getBufferSize()).isEqualTo(256 * 1024);
+		assertThat(context.createRingBufferAdmin().getBufferSize()).isEqualTo(64 * 1024);
 	}
 
 	@Test

@@ -27,6 +27,9 @@ spring:
     password: ${DB_PASSWORD:springboard}
     hikari:
       maximum-pool-size: 10
+server:
+  jetty:
+    max-connections: 4000   # about 4 per MB of max heap; this is for a 1 GB heap
 springboard:
   datasource:
     reader:

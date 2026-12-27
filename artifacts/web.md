@@ -37,7 +37,7 @@ String key = requestContext.requireIdempotencyKey();     // MissingIdempotencyKe
 
 ## Request filter — `web.interceptor.RequestInterceptor`
 
-Registered at `Ordered.HIGHEST_PRECEDENCE + 10`, after Spring's `RequestContextFilter` at `+ 5` (which springboard registers itself, because Spring Boot 4 no longer does and the request-scoped `RequestContext` can't resolve without it). A service filter that reads `RequestContext` must use an order greater than `+ 10`.
+Registered at `Ordered.HIGHEST_PRECEDENCE + 10`, after Spring's `RequestContextFilter` at `+ 5`, which springboard registers itself because the request-scoped `RequestContext` can't resolve in a filter without it. Spring Boot registers its own `requestContextFilter` at a later order unless it finds one, so springboard's auto-configuration runs before `WebMvcAutoConfiguration` and the request is bound once. A service filter that reads `RequestContext` must use an order greater than `+ 10`.
 
 Per request it:
 
@@ -50,7 +50,7 @@ Async redispatches (a controller returning `CompletableFuture`, `DeferredResult`
 
 The client IP deliberately ignores `X-Forwarded-For`: behind a load balancer it can carry an internal hop rather than the client. Quoting, IPv6 brackets and an IPv4 port are stripped; `for=unknown` / `for=_hidden` fall back to the transport address.
 
-At `DEBUG` the filter also logs `Incoming request: METHOD URI | Body: …` (64 KB cap; `/actuator/**`, `/health`, `/ready` skipped). Bodies carry personal data: keep this at DEBUG. At INFO the request isn't buffered at all.
+At `DEBUG` the filter also logs `Incoming request: METHOD URI | Body: …` (the first 2 KB of the body, with `...(cut at 2048 bytes)` when there is more; `/actuator/**`, `/health`, `/ready` skipped). The line waits in the async log queue until written, so a longer body would hold that much heap per queued request while stdout is slow: 60 KB bodies ran a 1 GB heap out of memory in about 2 s. Bodies carry personal data: keep this at DEBUG. At INFO the request isn't buffered at all.
 
 ## Error envelope — `web.interceptor.GlobalExceptionInterceptor`
 
@@ -104,6 +104,20 @@ Controller conventions: `@Tag(name, description)` per controller, `@Operation(su
 
 Logs every registered `METHOD /path`, sorted, at INFO on startup.
 
+## Request body size
+
+A request body over `springboard.web.max-request-size` (default `2MB`) is rejected before any filter, controller or Jackson sees it: Jetty's `SizeLimitHandler` sits in front of the app. Parsing JSON allocates several times the body's size, so without a cap a few large requests could take much of the heap.
+
+- A declared `Content-Length` over the limit gets a `413` at once, from Jetty (not the `Response` envelope).
+- A chunked body (no `Content-Length`) stops being read at the limit. The error reaches the handler while Jackson reads, so it's answered as an unreadable body: `400` with the envelope. Jetty then closes the connection.
+- A service that takes uploads raises it: `springboard.web.max-request-size: 20MB`.
+
+## Jetty under virtual threads
+
+- **Requests in flight: up to 10,000** (`server.jetty.threads.max`). On virtual threads this isn't a pool but a cap on requests running at once; Spring Boot's default of 200 throttled an I/O-bound pod. Measured with a 100 ms downstream wait and 2,000 connections: 1.8k req/s and p99 2.5 s at 200, 18.8k req/s and p99 121 ms at 10,000, with the same heap, because a request over the cap still waits in memory. CPU-bound and database-bound endpoints were unaffected: cores and the Hikari pool are their limits. A low cap also let the queue behind it grow without bound under overload (437k waiting at a cap of 1,000 ran a 1 GB heap out of memory). Bound overload where the real limits are: pool waits (see [jpa](jpa.md)) and each outbound client's `maxConnections` / `pendingAcquireTimeout`. With virtual threads off, springboard leaves this property alone, since it would size a platform-thread pool.
+- **Idle connections close after 65 s** (`server.jetty.connection-idle-timeout`), longer than the ALB's 60 s. At Jetty's 30 s, a request the load balancer sent on a connection Jetty was closing got no answer (a 502): 0.4–3.7% of requests sent at that moment in measurement, none at 65 s.
+- **Open connections: set `server.jetty.max-connections` per environment, at about 4 per MB of max heap** (≈ 4,000 for a 1 GB heap, 8,000 for 2 GB). springboard doesn't default it, because the right value depends on the heap and on request size. Heap follows open connections, not requests in flight: about 0.11 MB per connection with small requests, so 8,000 connections held 880 MB of a 1 GB heap while only about 2,000 requests ran, and 12,000 ran it out of memory and the pod served nothing. Capped at 4,000, the same pod held about 475 MB and served 24.6k req/s at 8,000 clients, against 18.2k uncapped. Connections over the cap wait in the kernel's accept queue and time out connecting, which the load balancer reports as an error instead of the pod falling over. A cap too low wastes capacity (2,000 capped throughput near 2,000 ÷ request time). Lower it for large requests or responses, and check the live heap after a full GC under load.
+
 ## Defaults
 
 Seeded at the lowest precedence by `SpringboardWebDefaultsEnvironmentPostProcessor`.
@@ -117,3 +131,6 @@ Seeded at the lowest precedence by `SpringboardWebDefaultsEnvironmentPostProcess
 | `springdoc.paths-to-exclude` | `/error` |
 | `springdoc.allowed-locales` | `en`: the spec is built and cached once, whatever `Accept-Language` a caller sends |
 | `management.metrics.distribution.percentiles-histogram.http.server.requests` | `true` |
+| `springboard.web.max-request-size` | `2MB`: see [Request body size](#request-body-size) |
+| `server.jetty.threads.max` | `10000` while virtual threads are on: see [Jetty under virtual threads](#jetty-under-virtual-threads) |
+| `server.jetty.connection-idle-timeout` | `65s`: longer than the ALB's 60 s |

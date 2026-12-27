@@ -28,8 +28,8 @@ import lombok.extern.slf4j.Slf4j;
  * controller runs, echoes {@code X-Req-Id} on the response (minting one when absent), and
  * clears MDC when the request ends.
  *
- * <p>At DEBUG it also logs each request with its body. Bodies carry personal data, so this
- * stays at DEBUG; at INFO the request is not buffered at all.
+ * <p>At DEBUG it also logs each request with the first 2 KB of its body. Bodies carry personal
+ * data, so this stays at DEBUG; at INFO the request is not buffered at all.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -39,7 +39,8 @@ public class RequestInterceptor extends OncePerRequestFilter {
 	/** The request's MDC, kept so its async and error redispatches log with the same ids. */
 	static final String MDC_ATTRIBUTE = RequestInterceptor.class.getName() + ".MDC";
 
-	private static final int BODY_CACHE_LIMIT_BYTES = 64 * 1024;
+	/** A logged body waits in the async log queue until written, so only its first 2 KB are kept. */
+	static final int MAX_LOGGED_BODY_BYTES = 2048;
 	private static final String FORWARDED_HEADER = "Forwarded";
 	private static final String FORWARDED_FOR_DIRECTIVE = "for=";
 	private static final List<String> BODY_LOG_EXCLUDED_PATHS = List.of("/actuator/**", "/health", "/ready");
@@ -73,7 +74,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 		}
 		boolean logBody = log.isDebugEnabled() && !isExcludedFromBodyLog(request.getRequestURI());
 		HttpServletRequest effectiveRequest = logBody
-				? new ContentCachingRequestWrapper(request, BODY_CACHE_LIMIT_BYTES)
+				? new ContentCachingRequestWrapper(request, MAX_LOGGED_BODY_BYTES + 1)
 				: request;
 		try {
 			populateIdentityHeaders(request, response);
@@ -212,7 +213,10 @@ public class RequestInterceptor extends OncePerRequestFilter {
 			log.debug("Incoming request: {} {}", request.getMethod(), request.getRequestURI());
 			return;
 		}
-		String body = new String(content, StandardCharsets.UTF_8).replaceAll("\\s+", " ");
-		log.debug("Incoming request: {} {} | Body: {}", request.getMethod(), request.getRequestURI(), body);
+		boolean cut = content.length > MAX_LOGGED_BODY_BYTES;
+		String body = new String(content, 0, Math.min(content.length, MAX_LOGGED_BODY_BYTES), StandardCharsets.UTF_8)
+				.replaceAll("\\s+", " ");
+		log.debug("Incoming request: {} {} | Body: {}{}", request.getMethod(), request.getRequestURI(), body,
+				cut ? " ...(cut at " + MAX_LOGGED_BODY_BYTES + " bytes)" : "");
 	}
 }

@@ -7,9 +7,21 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.apache.logging.log4j.core.config.Property;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -296,6 +308,70 @@ class RequestInterceptorTest {
 
 		assertThat(mdcDuringDispatch).containsEntry(CustomHeaders.REQUEST_ID_HEADER.getKey(), "minted-id");
 		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	@Test
+	void debugBodyLog_keepsASmallBodyWhole() throws Exception {
+		List<String> lines = runWithDebugBodyLog(postWithBody("{\"name\": \"pen\"}"), readWholeBody(new byte[1][]));
+
+		assertThat(lines).containsExactly("Incoming request: POST /items | Body: {\"name\": \"pen\"}");
+	}
+
+	@Test
+	void debugBodyLog_cutsTheBodyAt2Kb_whileTheControllerStillReadsAllOfIt() throws Exception {
+		byte[][] readByController = new byte[1][];
+
+		List<String> lines = runWithDebugBodyLog(postWithBody("x".repeat(60 * 1024)), readWholeBody(readByController));
+
+		assertThat(readByController[0]).hasSize(60 * 1024);
+		assertThat(lines).containsExactly("Incoming request: POST /items | Body: "
+				+ "x".repeat(RequestInterceptor.MAX_LOGGED_BODY_BYTES) + " ...(cut at 2048 bytes)");
+	}
+
+	@Test
+	void debugBodyLog_bodyOfExactly2Kb_isNotMarkedCut() throws Exception {
+		String body = "y".repeat(RequestInterceptor.MAX_LOGGED_BODY_BYTES);
+
+		List<String> lines = runWithDebugBodyLog(postWithBody(body), readWholeBody(new byte[1][]));
+
+		assertThat(lines).containsExactly("Incoming request: POST /items | Body: " + body);
+	}
+
+	private MockHttpServletRequest postWithBody(String body) {
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/items");
+		request.setContent(body.getBytes(StandardCharsets.UTF_8));
+		return request;
+	}
+
+	/** Reads the body as a controller would, which is what fills the logging cache. */
+	private FilterChain readWholeBody(byte[][] into) {
+		return (req, res) -> into[0] = req.getInputStream().readAllBytes();
+	}
+
+	private List<String> runWithDebugBodyLog(MockHttpServletRequest request, FilterChain chain) throws Exception {
+		List<String> lines = new CopyOnWriteArrayList<>();
+		String loggerName = RequestInterceptor.class.getName();
+		LoggerContext logging = (LoggerContext) LogManager.getContext(false);
+		AbstractAppender capture = new AbstractAppender("capture", null, null, true, Property.EMPTY_ARRAY) {
+			@Override
+			public void append(LogEvent event) {
+				lines.add(event.getMessage().getFormattedMessage());
+			}
+		};
+		capture.start();
+		LoggerConfig loggerConfig = new LoggerConfig(loggerName, Level.DEBUG, false);
+		loggerConfig.addAppender(capture, Level.DEBUG, null);
+		logging.getConfiguration().addLogger(loggerName, loggerConfig);
+		logging.updateLoggers();
+		try {
+			interceptor.doFilter(request, new MockHttpServletResponse(), chain);
+			Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> !lines.isEmpty());
+			return lines;
+		} finally {
+			logging.getConfiguration().removeLogger(loggerName);
+			logging.updateLoggers();
+			capture.stop();
+		}
 	}
 
 	/** As the container does: an error dispatch also carries the error request attributes. */
