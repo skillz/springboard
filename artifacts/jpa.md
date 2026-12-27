@@ -67,6 +67,8 @@ public WalletDto save(WalletDto wallet) {
 
 Hibernate bumps `version` and sets `updatedAt` at flush. Inside a service transaction, a plain `save` doesn't flush until commit, so the DTO you map would carry the old version and timestamp. A full Dao is in [example-service.md](example-service.md).
 
+`saveAndFlush` is for one row per call. Don't call it in a loop: each flush dirty-checks every entity the transaction has loaded so far, so n rows cost about n²/2 checks. For many rows use `saveAll` (one flush) for updates, or the JDBC bulk path below for inserts.
+
 ## Bulk writes: JDBC, not JPA
 
 Hibernate can't batch inserts with identity ids: it needs each generated id back before it can move on. So JPA is for single-row writes and reads, and bulk inserts go through JDBC, which Spring Boot auto-configures (`JdbcTemplate`, `JdbcClient`). Like every repository call, it lives in the Dao:
@@ -105,8 +107,12 @@ springboard:
 ```
 
 - `@Transactional(readOnly = true)` work gets a reader connection. Everything else, including Flyway, gets the writer.
-- The writer pool is built as Spring Boot would build it: from a `JdbcConnectionDetails` bean if there is one (Testcontainers `@ServiceConnection`, Docker Compose support), otherwise from `spring.datasource.*`, plus `spring.datasource.hikari.*`. The reader pool is named `reader` in Hikari metrics.
+- The writer pool is built as Spring Boot would build it: from a `JdbcConnectionDetails` bean if there is one (Testcontainers `@ServiceConnection`, Docker Compose support), otherwise from `spring.datasource.*`, plus `spring.datasource.hikari.*`.
+- The reader pool gets every `spring.datasource.hikari.*` setting the writer has (auto-commit, transaction isolation, schema, connection init SQL, credentials provider, timeouts, pool size, driver properties), then `springboard.datasource.reader.hikari.*` on top; credentials and driver default to the writer's. It is named `reader` in Hikari metrics.
+- The reader pool starts at application startup, so a wrong URL or password shows up in the startup log rather than on the first read. If the reader is unreachable then, the app still starts and logs a WARN (`Reader database unreachable at startup`); the pool keeps retrying in the background and reads fail until the reader is reachable.
 - A service that declares its own `DataSource` bean turns routing off.
+- **Health:** `/actuator/health` shows `db.writer` and `db.reader`, each probed once. An unreachable reader reports `UNKNOWN` (with the error and its impact in the details), which Spring Boot ranks below `UP`, so a replica outage never turns the app DOWN or takes it out of a load balancer; the writer being down still does. The reader's probe answers within 1 s: it runs on its own virtual thread, and if it hasn't finished by then (reader hung, down or saturated) the reader reports `UNKNOWN` with `probe took longer than 1000 ms`. One probe runs at a time; concurrent health calls share it. Pool gauges (`jdbc.connections.*`) are reported once per pool, `name=writer` and `name=reader`.
+- **Statement timeout:** reader connections cancel any statement after 25 s (`options=-c statement_timeout=25s`), under the 30 s socket timeout, so a slow read stops on the replica too instead of running on after the app has given up. A read that needs longer runs in a read-write transaction (writer), or raises `springboard.datasource.reader.hikari.data-source-properties.options`. If the writer sets `data-source-properties.options` (e.g. a `search_path`), repeat it in the reader's value: the reader's default replaces it.
 - **Spring Data's own read methods (`findById`, `findAll`, `count`, …) are `readOnly` transactions.** Called outside a service transaction, they read the replica. To read your own write before the replica catches up, call them inside a read-write `@Transactional` service method.
 - How it works: an `AbstractRoutingDataSource` keyed on the transaction's read-only flag, behind a `LazyConnectionDataSourceProxy` that defers fetching the physical connection until the first statement, when the flag is known.
 
@@ -148,12 +154,14 @@ springboard:
 
 ### When the reader is unavailable
 
-Measured in `SpringboardJpaReaderOutageIntegrationTest`, with the reader's `connection-timeout` at 2 s and its socket timeout at 3 s:
+Measured in `SpringboardJpaReaderOutageIntegrationTest`, on springboard's defaults except the reader's socket timeout, cut to 3 s:
 
-- **There's no fallback to the writer.** Read-only transactions fail and everything else carries on: writes, read-write transactions, and statements outside a transaction.
+- **There's no fallback to the writer.** Read-only transactions fail; writes, read-write transactions and statements outside a transaction carry on. That holds because a failing read gives up its request slot within about 2 s: under virtual threads a request waiting for a connection holds one of Jetty's request slots, and at Hikari's own 30 s wait a few reads a second on a dead replica filled every slot and stalled writes too. Keep the reader's `connection-timeout` and `validation-timeout` short if you change them.
+- **`/actuator/health` answers within about 1 s** throughout (`db.reader` `UNKNOWN`, the app `UP`).
 - **The error comes from the first statement**, not from the start of the transaction, because the connection is fetched lazily. It's a `DataAccessException`; the subtype depends on how the connection died (`DataAccessResourceFailureException`, or `JpaSystemException` when Postgres sends its shutdown notice first), so catch `DataAccessException`.
-- **Reader stopped (connection refused):** a connection used in the last 500 ms is handed out without a check and fails at once (I/O error). After that, reads wait out the reader's `connection-timeout` (Hikari's default is 30 s) and then fail.
-- **Reader hung (accepts TCP, never answers):** an idle connection fails Hikari's validation after `validation-timeout` (5 s), then the read waits out `connection-timeout`. A statement on a connection already in use fails after the reader's socket timeout (30 s by default; pgjdbc alone would wait forever). Change it with `springboard.datasource.reader.hikari.data-source-properties.socketTimeout`, or with `socketTimeout=` on the reader URL, which takes precedence.
+- **Reader stopped (connection refused):** a connection used in the last 500 ms is handed out without a check and fails at once (I/O error). After that, reads wait out the reader's `connection-timeout` (2 s) and then fail.
+- **Reader hung (accepts TCP, never answers):** idle connections fail Hikari's validation after the reader's `validation-timeout` (1 s each) and the read fails at the 2 s `connection-timeout`. Hikari doesn't cap validation at the connection timeout: at its 5 s validation default the same read took 5 s. A statement on a connection already in use fails after the reader's socket timeout (30 s by default; pgjdbc alone would wait forever). Change it with `springboard.datasource.reader.hikari.data-source-properties.socketTimeout`, or with `socketTimeout=` on the reader URL, which takes precedence.
+- **Reader down at startup:** the app starts with a WARN; reads fail as above until the reader is reachable.
 - Once the reader is back, reads recover without a restart.
 
 ## Defaults
@@ -168,16 +176,22 @@ All set at lowest precedence; a service's own config wins.
 | `spring.jpa.properties.hibernate.jdbc.batch_size` | `50` | Batches updates (and inserts of non-identity entities) |
 | `spring.jpa.properties.hibernate.order_inserts` / `order_updates` | `true` | Groups statements so they batch |
 | `spring.jpa.properties.hibernate.default_batch_fetch_size` | `16` | Loads lazy associations in batches, against N+1 |
+| `spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch` | `true` | A paged query that `JOIN FETCH`es a collection can't page in SQL; Hibernate would load every row and page in memory with only a warning. It fails instead: page the parents, then batch-fetch the collection |
+| `spring.jpa.properties.hibernate.query.in_clause_parameter_padding` | `true` | Pads `IN` lists to a power of two, so sizes 1 to 1,000 share about 11 SQL strings in Hibernate's plan cache and Postgres's prepared statements instead of one per size |
 | `spring.datasource.hikari.keepalive-time` | `120000` | Keeps idle connections alive through NAT/LB timeouts |
-| `spring.datasource.hikari.leak-detection-threshold` | `30000` | Logs a connection held for more than 30 s |
-| `springboard.datasource.reader.hikari.data-source-properties.socketTimeout` | `30` (seconds) | Caps a statement waiting on a hung replica. Reader only: the writer has no socket timeout, so long migrations and batch writes aren't cut off |
+| `spring.datasource.hikari.connection-timeout` | `5000` | How long a request waits for a writer connection (Hikari: 30 s). A waiting request holds a Jetty request slot, so a long wait queues requests past client timeouts during a slowdown |
+| `springboard.datasource.reader.hikari.connection-timeout` | `2000` | The same for the reader, shorter: a replica outage must free request slots fast |
+| `springboard.datasource.reader.hikari.validation-timeout` | `1000` | Hikari's check of an idle reader connection (default 5 s); it isn't capped at `connection-timeout` |
+| `spring.datasource.hikari.data-source-properties.socketTimeout` | `300` (seconds) | Frees a writer statement that gets no answer for 5 min (a database host gone without resetting connections) instead of hanging until TCP gives up. Flyway migrations run without it; a service whose batch statements run longer raises it |
+| `springboard.datasource.reader.hikari.data-source-properties.socketTimeout` | `30` (seconds) | Caps a statement waiting on a hung replica |
+| `springboard.datasource.reader.hikari.data-source-properties.options` | `-c statement_timeout=25s` | The replica cancels a statement before the socket timeout gives up on it. Reader only |
 | `management.metrics.distribution.percentiles-histogram.hikaricp.connections.acquire` / `.usage` | `true` | p95/p99 of pool wait and hold time |
 
-Pool sizes aren't defaulted: set `spring.datasource.hikari.maximum-pool-size` per environment.
+Pool sizes aren't defaulted: set `spring.datasource.hikari.maximum-pool-size` per environment. Hikari leak detection is off: it captures a stack trace on every connection borrow and warns falsely on migrations and batch writes. Turn it on in one environment while hunting a leak (`spring.datasource.hikari.leak-detection-threshold: 60000`).
 
 ## Migrations
 
-Flyway runs `classpath:db/migration/V<n>__<desc>.sql` on startup, against the writer. Never edit an applied migration. Index changes follow the rules in the coding principles (`CREATE INDEX CONCURRENTLY` in a non-transactional migration).
+Flyway runs `classpath:db/migration/V<n>__<desc>.sql` on startup, against the writer. Its connections have no socket timeout (`SpringboardFlywayAutoConfiguration` switches it off on each one, and Hikari restores it when the connection goes back to the pool), so a long `CREATE INDEX CONCURRENTLY` isn't cut off at 5 min. Never edit an applied migration. Index changes follow the rules in the coding principles (`CREATE INDEX CONCURRENTLY` in a non-transactional migration).
 
 ## Testing
 

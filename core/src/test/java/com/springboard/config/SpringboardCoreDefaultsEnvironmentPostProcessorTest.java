@@ -46,6 +46,16 @@ class SpringboardCoreDefaultsEnvironmentPostProcessorTest {
 	}
 
 	@Test
+	void drainsAsyncWorkOnShutdown_byDefault() {
+		MockEnvironment environment = new MockEnvironment();
+
+		new SpringboardCoreDefaultsEnvironmentPostProcessor().postProcessEnvironment(environment, new SpringApplication());
+
+		assertThat(environment.getProperty("spring.task.execution.shutdown.await-termination", Boolean.class)).isTrue();
+		assertThat(environment.getProperty("spring.task.execution.shutdown.await-termination-period")).isEqualTo("30s");
+	}
+
+	@Test
 	void serviceCanTurnVirtualThreadsOff() {
 		MockEnvironment environment = new MockEnvironment();
 		environment.getPropertySources().addFirst(new MapPropertySource("service",

@@ -1,11 +1,16 @@
 package com.springboard.web;
 
+import org.eclipse.jetty.server.handler.SizeLimitHandler;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
+import org.springframework.boot.jetty.JettyServerCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.context.annotation.RequestScope;
 import org.springframework.web.filter.RequestContextFilter;
 
@@ -24,7 +29,7 @@ import com.springboard.web.projection.ProjectionSupport;
  * envelope, response projections and endpoint logging. Active in any servlet web application
  * that has springboard-web on its classpath.
  */
-@AutoConfiguration(after = SpringboardCoreAutoConfiguration.class)
+@AutoConfiguration(after = SpringboardCoreAutoConfiguration.class, before = WebMvcAutoConfiguration.class)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SpringboardWebAutoConfiguration {
 
@@ -38,9 +43,10 @@ public class SpringboardWebAutoConfiguration {
 	}
 
 	/**
-	 * Binds the request to the thread before {@link RequestInterceptor} runs. Spring Boot 4 no
-	 * longer registers this filter itself, and without it the request-scoped
-	 * {@link RequestContext} can't be resolved from a servlet filter.
+	 * Binds the request to the thread before {@link RequestInterceptor} runs: without it the
+	 * request-scoped {@link RequestContext} can't be resolved from a servlet filter. Spring Boot
+	 * registers its own {@code requestContextFilter} at a later order unless it finds this one, so
+	 * this configuration runs before {@link WebMvcAutoConfiguration} and the request is bound once.
 	 */
 	@Bean
 	public FilterRegistrationBean<RequestContextFilter> springboardRequestContextFilter() {
@@ -84,6 +90,18 @@ public class SpringboardWebAutoConfiguration {
 		return builder -> builder
 				.addMixIn(BaseDto.class, ProjectionSupport.ProjectionMixin.class)
 				.filterProvider(ProjectionSupport.passthrough());
+	}
+
+	/**
+	 * Answers a request body over {@code springboard.web.max-request-size} (default 2 MB) with a 413
+	 * before any filter or Jackson sees it: a declared {@code Content-Length} over the limit is
+	 * rejected at once, a chunked body as soon as reading passes it. Parsing JSON allocates several
+	 * times the body's size, so without a cap a few large requests can take much of the heap.
+	 */
+	@Bean
+	public JettyServerCustomizer springboardRequestSizeLimit(
+			@Value("${springboard.web.max-request-size}") DataSize maxRequestSize) {
+		return server -> server.insertHandler(new SizeLimitHandler(maxRequestSize.toBytes(), -1));
 	}
 
 	@Bean

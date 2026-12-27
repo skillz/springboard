@@ -58,6 +58,24 @@ class BaseMapperTest {
 	}
 
 	@Test
+	void patch_neverCopiesTheBaseFields_soAClientCannotRetargetTheRow() {
+		Instant created = Instant.parse("2026-01-01T00:00:00Z");
+		Instant updated = Instant.parse("2026-02-01T00:00:00Z");
+		WalletDto target = WalletDto.builder().id(1L).version(3).createdAt(created).updatedAt(updated)
+				.currency("USD").balance(100L).build();
+		WalletDto patch = WalletDto.builder().id(999L).version(0).createdAt(Instant.EPOCH).updatedAt(Instant.EPOCH)
+				.balance(250L).build();
+
+		mapper.patch(patch, target);
+
+		assertThat(target.getId()).isEqualTo(1L);
+		assertThat(target.getVersion()).isEqualTo(3);
+		assertThat(target.getCreatedAt()).isEqualTo(created);
+		assertThat(target.getUpdatedAt()).isEqualTo(updated);
+		assertThat(target.getBalance()).isEqualTo(250L);
+	}
+
+	@Test
 	void entityAndDto_mapBothWays_includingBaseFields() {
 		WalletDto dto = WalletDto.builder()
 				.id(7L).version(2).createdAt(Instant.EPOCH).currency("INR").balance(5L).build();

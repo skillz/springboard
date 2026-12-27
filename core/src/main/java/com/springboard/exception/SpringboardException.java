@@ -1,5 +1,7 @@
 package com.springboard.exception;
 
+import java.util.Arrays;
+
 import lombok.Getter;
 
 /**
@@ -18,13 +20,23 @@ public abstract class SpringboardException extends RuntimeException {
 	private final int httpStatus;
 
 	protected SpringboardException(int httpStatus, ErrorCode errorCode, Object... args) {
-		super(errorCode.format(args));
-		this.errorCode = errorCode;
-		this.httpStatus = httpStatus;
+		this(httpStatus, errorCode, (Throwable) null, args);
 	}
 
+	/**
+	 * A 4xx skips capturing its stack trace: it describes the request, not a bug, and the web layer
+	 * logs it without one. A 5xx keeps it. If the error code's template doesn't fit {@code args},
+	 * the message falls back to the code and the raw args rather than failing here, which would
+	 * turn the intended status into a 500.
+	 */
 	protected SpringboardException(int httpStatus, ErrorCode errorCode, Throwable cause, Object... args) {
-		super(errorCode.format(args), cause);
+		String message;
+		try {
+			message = errorCode.format(args);
+		} catch (RuntimeException badTemplate) {
+			message = errorCode + " " + Arrays.toString(args);
+		}
+		super(message, cause, true, httpStatus >= 500);
 		this.errorCode = errorCode;
 		this.httpStatus = httpStatus;
 	}

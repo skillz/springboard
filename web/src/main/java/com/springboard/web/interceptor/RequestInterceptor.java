@@ -3,6 +3,7 @@ package com.springboard.web.interceptor;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
@@ -27,42 +28,74 @@ import lombok.extern.slf4j.Slf4j;
  * controller runs, echoes {@code X-Req-Id} on the response (minting one when absent), and
  * clears MDC when the request ends.
  *
- * <p>At DEBUG it also logs each request with its body. Bodies carry personal data, so this
- * stays at DEBUG; at INFO the request is not buffered at all.
+ * <p>At DEBUG it also logs each request with the first 2 KB of its body. Bodies carry personal
+ * data, so this stays at DEBUG; at INFO the request is not buffered at all.
  */
 @Slf4j
 @RequiredArgsConstructor
 public class RequestInterceptor extends OncePerRequestFilter {
 
 	static final String CLIENT_IP_MDC_KEY = "clientIp";
+	/** The request's MDC, kept so its async and error redispatches log with the same ids. */
+	static final String MDC_ATTRIBUTE = RequestInterceptor.class.getName() + ".MDC";
 
-	private static final int BODY_CACHE_LIMIT_BYTES = 64 * 1024;
+	/** A logged body waits in the async log queue until written, so only its first 2 KB are kept. */
+	static final int MAX_LOGGED_BODY_BYTES = 2048;
 	private static final String FORWARDED_HEADER = "Forwarded";
 	private static final String FORWARDED_FOR_DIRECTIVE = "for=";
 	private static final List<String> BODY_LOG_EXCLUDED_PATHS = List.of("/actuator/**", "/health", "/ready");
 	/** Fits UUIDs, ULIDs and typical gateway ids; anything else is replaced, so it can't bloat or forge log lines. */
 	private static final int MAX_REQUEST_ID_LENGTH = 64;
+	/** MDC lands in every log line of the request, so a header value is cut to this many characters there. */
+	static final int MAX_MDC_VALUE_LENGTH = 256;
 	private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("[A-Za-z0-9._:-]+");
 
 	private final AntPathMatcher pathMatcher = new AntPathMatcher();
 	private final RequestContext requestContext;
 	private final IdGenerator idGenerator;
 
+	/** Async and error dispatches run with the request's MDC, so their log lines carry its ids. */
+	@Override
+	protected boolean shouldNotFilterAsyncDispatch() {
+		return false;
+	}
+
+	@Override
+	protected boolean shouldNotFilterErrorDispatch() {
+		return false;
+	}
+
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
 			throws ServletException, IOException {
+		if (request.getAttribute(MDC_ATTRIBUTE) instanceof Map<?, ?> snapshot) {
+			redispatchWithMdc(request, response, filterChain, snapshot);
+			return;
+		}
 		boolean logBody = log.isDebugEnabled() && !isExcludedFromBodyLog(request.getRequestURI());
 		HttpServletRequest effectiveRequest = logBody
-				? new ContentCachingRequestWrapper(request, BODY_CACHE_LIMIT_BYTES)
+				? new ContentCachingRequestWrapper(request, MAX_LOGGED_BODY_BYTES + 1)
 				: request;
 		try {
 			populateIdentityHeaders(request, response);
 			populateContextHeaders(request);
+			request.setAttribute(MDC_ATTRIBUTE, MDC.getCopyOfContextMap());
 			filterChain.doFilter(effectiveRequest, response);
 		} finally {
 			if (logBody) {
 				logIncomingRequest((ContentCachingRequestWrapper) effectiveRequest);
 			}
+			MDC.clear();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private void redispatchWithMdc(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain,
+			Map<?, ?> snapshot) throws ServletException, IOException {
+		try {
+			MDC.setContextMap((Map<String, String>) snapshot);
+			filterChain.doFilter(request, response);
+		} finally {
 			MDC.clear();
 		}
 	}
@@ -90,7 +123,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 		requestContext.setIpAddress(ipAddress);
 	}
 
-	/** Device and location headers: stored verbatim in RequestContext and mirrored into MDC. */
+	/** Device and location headers: stored verbatim in RequestContext and mirrored, capped, into MDC. */
 	private void populateContextHeaders(HttpServletRequest request) {
 		for (CustomHeaders header : CustomHeaders.values()) {
 			String value = request.getHeader(header.getKey());
@@ -101,7 +134,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 				case DEVICE -> requestContext.putDeviceContext(header, value);
 				case LOCATION -> requestContext.putLocationContext(header, value);
 			}
-			MDC.put(header.getKey(), value);
+			MDC.put(header.getKey(), StringUtils.truncate(value, MAX_MDC_VALUE_LENGTH));
 		}
 	}
 
@@ -126,7 +159,7 @@ public class RequestInterceptor extends OncePerRequestFilter {
 
 	private void putIfPresent(String key, String value) {
 		if (value != null) {
-			MDC.put(key, value);
+			MDC.put(key, StringUtils.truncate(value, MAX_MDC_VALUE_LENGTH));
 		}
 	}
 
@@ -180,7 +213,10 @@ public class RequestInterceptor extends OncePerRequestFilter {
 			log.debug("Incoming request: {} {}", request.getMethod(), request.getRequestURI());
 			return;
 		}
-		String body = new String(content, StandardCharsets.UTF_8).replaceAll("\\s+", " ");
-		log.debug("Incoming request: {} {} | Body: {}", request.getMethod(), request.getRequestURI(), body);
+		boolean cut = content.length > MAX_LOGGED_BODY_BYTES;
+		String body = new String(content, 0, Math.min(content.length, MAX_LOGGED_BODY_BYTES), StandardCharsets.UTF_8)
+				.replaceAll("\\s+", " ");
+		log.debug("Incoming request: {} {} | Body: {}{}", request.getMethod(), request.getRequestURI(), body,
+				cut ? " ...(cut at " + MAX_LOGGED_BODY_BYTES + " bytes)" : "");
 	}
 }

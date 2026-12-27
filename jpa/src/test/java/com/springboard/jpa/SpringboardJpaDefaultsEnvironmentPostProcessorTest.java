@@ -33,8 +33,9 @@ class SpringboardJpaDefaultsEnvironmentPostProcessorTest {
 		assertThat(environment.getProperty("spring.jpa.properties.hibernate.default_batch_fetch_size", Integer.class))
 				.isEqualTo(16);
 		assertThat(environment.getProperty("spring.datasource.hikari.keepalive-time", Long.class)).isEqualTo(120_000L);
-		assertThat(environment.getProperty("spring.datasource.hikari.leak-detection-threshold", Long.class))
-				.isEqualTo(30_000L);
+		assertThat(environment.getProperty("spring.datasource.hikari.leak-detection-threshold"))
+				.as("leak detection captures a stack trace on every borrow; off unless an environment turns it on")
+				.isNull();
 		assertThat(environment.getProperty(
 				"management.metrics.distribution.percentiles-histogram.hikaricp.connections.acquire", Boolean.class))
 				.isTrue();
@@ -44,12 +45,52 @@ class SpringboardJpaDefaultsEnvironmentPostProcessorTest {
 	}
 
 	@Test
-	void readerOnly_getsASocketTimeout() {
+	void hibernate_failsAPagedCollectionFetch_andPadsInLists() {
 		MockEnvironment environment = process(Map.of());
 
 		assertThat(environment.getProperty(
+				"spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch", Boolean.class))
+				.as("paging a JOIN FETCH of a collection would load every row and page in memory")
+				.isTrue();
+		assertThat(environment.getProperty("spring.jpa.properties.hibernate.query.in_clause_parameter_padding", Boolean.class))
+				.as("one SQL string per power of two instead of one per list size")
+				.isTrue();
+	}
+
+	@Test
+	void connectionWaits_areShort_readerShorterThanWriter() {
+		MockEnvironment environment = process(Map.of());
+
+		assertThat(environment.getProperty("spring.datasource.hikari.connection-timeout", Long.class)).isEqualTo(5_000L);
+		assertThat(environment.getProperty("springboard.datasource.reader.hikari.connection-timeout", Long.class))
+				.isEqualTo(2_000L);
+		assertThat(environment.getProperty("springboard.datasource.reader.hikari.validation-timeout", Long.class))
+				.as("Hikari doesn't cap validation at the connection timeout")
+				.isEqualTo(1_000L);
+	}
+
+	@Test
+	void socketTimeouts_5MinOnTheWriter_30sOnTheReader_statementTimeoutOnTheReaderOnly() {
+		MockEnvironment environment = process(Map.of());
+
+		assertThat(environment.getProperty(
+				"spring.datasource.hikari.data-source-properties.socketTimeout", Integer.class)).isEqualTo(300);
+		assertThat(environment.getProperty(
 				"springboard.datasource.reader.hikari.data-source-properties.socketTimeout", Integer.class)).isEqualTo(30);
-		assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.socketTimeout")).isNull();
+		assertThat(environment.getProperty("springboard.datasource.reader.hikari.data-source-properties.options"))
+				.isEqualTo("-c statement_timeout=25s");
+		assertThat(environment.getProperty("spring.datasource.hikari.data-source-properties.options")).isNull();
+	}
+
+	@Test
+	void serviceCanChangeTheConnectionWaits() {
+		MockEnvironment environment = process(Map.of(
+				"spring.datasource.hikari.connection-timeout", 10_000,
+				"springboard.datasource.reader.hikari.connection-timeout", 1_000));
+
+		assertThat(environment.getProperty("spring.datasource.hikari.connection-timeout", Long.class)).isEqualTo(10_000L);
+		assertThat(environment.getProperty("springboard.datasource.reader.hikari.connection-timeout", Long.class))
+				.isEqualTo(1_000L);
 	}
 
 	@Test

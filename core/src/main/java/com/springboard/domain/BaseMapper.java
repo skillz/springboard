@@ -1,10 +1,11 @@
 package com.springboard.domain;
 
 import org.mapstruct.BeanMapping;
+import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.NullValuePropertyMappingStrategy;
 
-public interface BaseMapper<T, E> {
+public interface BaseMapper<T extends BaseDto<?>, E> {
 
 	/**
 	 * Maps a DTO to its entity representation.
@@ -27,10 +28,19 @@ public interface BaseMapper<T, E> {
 	 * Avoids JPA's merge null-overwrite trap that a full-DTO save would hit when the
 	 * caller sends a partial body.
 	 *
+	 * <p>The base fields ({@code id}, {@code version}, {@code createdAt}, {@code updatedAt}) are never
+	 * copied: they come from the loaded row, so a body carrying another {@code id} or a chosen
+	 * {@code v} can't redirect the update to a different row or defeat optimistic locking. A
+	 * service that wants the client's {@code v} checked compares it in its Dao before patching.
+	 *
 	 * <p>Trade-off: callers cannot null-out a field through this update path (null
 	 * means unchanged, not clear). Add a dedicated endpoint or a sentinel value if
 	 * "clear field X" is ever needed.
 	 */
 	@BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+	@Mapping(target = "id", ignore = true)
+	@Mapping(target = "version", ignore = true)
+	@Mapping(target = "createdAt", ignore = true)
+	@Mapping(target = "updatedAt", ignore = true)
 	void patch(T patch, @MappingTarget T target);
 }

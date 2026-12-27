@@ -2,10 +2,13 @@ package com.springboard.web.it;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -96,6 +99,16 @@ public class TestServiceApplication {
 		@GetMapping("/test/boom")
 		Response<Void> boom() {
 			throw new IllegalStateException("database password is hunter2");
+		}
+
+		@GetMapping("/test/async-boom")
+		CompletableFuture<Response<Void>> asyncBoom() {
+			return CompletableFuture.failedFuture(new IllegalStateException("async failure"));
+		}
+
+		@GetMapping("/test/unavailable")
+		Response<Void> unavailable() {
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "maintenance");
 		}
 
 		@PostMapping("/test/items")

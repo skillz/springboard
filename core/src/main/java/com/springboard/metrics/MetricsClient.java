@@ -13,7 +13,8 @@ import lombok.RequiredArgsConstructor;
  * Thin facade over Micrometer for custom business metrics; JVM, HTTP, pool and client metrics
  * are instrumented by Spring Boot already.
  *
- * <p>Tags are key/value varargs ({@code k, v, k, v}); an odd count throws. Tag values must be
+ * <p>Tags are key/value varargs ({@code k, v, k, v}); an odd count throws. A null value is recorded
+ * as {@code none} rather than failing the business call that records it. Tag values must be
  * bounded (channel=sms|email, outcome=ok|fail) — never user ids, request ids or any unbounded
  * string, since Prometheus keeps one series per tag combination.
  */
@@ -56,10 +57,21 @@ public class MetricsClient {
 		Gauge.builder(name, target, valueFn).tags(tagsOf(tags)).register(meterRegistry);
 	}
 
+	static final String NULL_TAG_VALUE = "none";
+
 	private Tags tagsOf(String... tags) {
 		if (tags.length % 2 != 0) {
 			throw new IllegalArgumentException("tags must be key/value pairs; got odd length=" + tags.length);
 		}
-		return Tags.of(tags);
+		String[] safe = tags;
+		for (int i = 1; i < tags.length; i += 2) {
+			if (tags[i] == null) {
+				if (safe == tags) {
+					safe = tags.clone();
+				}
+				safe[i] = NULL_TAG_VALUE;
+			}
+		}
+		return Tags.of(safe);
 	}
 }

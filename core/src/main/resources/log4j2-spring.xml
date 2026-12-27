@@ -9,8 +9,11 @@
         src/main/resources/. It wins on classpath order and replaces this file entirely.
 
     Profiles:
-      prod | dev : ECS JSON Lines on stdout. High-cardinality fields (X-Req-Id, X-User-Id,
-                   trace_id) stay inside the JSON line; never promote them to log labels.
+      prod | dev : ECS JSON Lines on stdout. Every MDC entry (X-Req-Id, X-User-Id, trace_id,
+                   span_id, ...) is a top-level field, flattened by EcsLayout.json's mdc
+                   resolver; don't add MDC keys as extra fields or they appear twice.
+                   High-cardinality fields stay inside the JSON line; never promote them
+                   to log labels.
       otherwise  : coloured text with [X-Req-Id] [trace_id] [X-User-Id] from MDC.
 
     Empty MDC slots render as a double dash via %equals (see LOG_PATTERN). Don't use the
@@ -32,8 +35,6 @@
             <JsonTemplateLayout eventTemplateUri="classpath:EcsLayout.json">
                 <EventTemplateAdditionalField key="service.name" value="${SERVICE_NAME}"/>
                 <EventTemplateAdditionalField key="service.version" value="${SERVICE_VERSION}"/>
-                <EventTemplateAdditionalField key="trace_id" format="JSON" value='{"$resolver":"mdc","key":"trace_id"}'/>
-                <EventTemplateAdditionalField key="span_id" format="JSON" value='{"$resolver":"mdc","key":"span_id"}'/>
             </JsonTemplateLayout>
         </Console>
 

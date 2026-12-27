@@ -3,23 +3,40 @@ package com.springboard.web.interceptor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.apache.logging.log4j.core.config.Property;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.MDC;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.util.WebUtils;
 
 import com.springboard.context.CustomHeaders;
 import com.springboard.utils.IdGenerator;
 import com.springboard.web.context.RequestContext;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 
 class RequestInterceptorTest {
@@ -227,6 +244,27 @@ class RequestInterceptorTest {
 	}
 
 	@Test
+	void longHeaderValues_areCappedInMdc_butKeptWholeInRequestContext() throws Exception {
+		String huge = "x".repeat(7_000);
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("x-device-id", huge);
+		request.addHeader("X-Idempotency-Key", huge);
+		request.addHeader("Forwarded", "for=" + huge);
+		Map<String, String> mdcDuringRequest = new HashMap<>();
+		FilterChain capturing = (req, res) -> mdcDuringRequest.putAll(MDC.getCopyOfContextMap());
+
+		interceptor.doFilter(request, new MockHttpServletResponse(), capturing);
+
+		String capped = "x".repeat(RequestInterceptor.MAX_MDC_VALUE_LENGTH);
+		assertThat(mdcDuringRequest)
+				.containsEntry(CustomHeaders.DEVICE_ID_HEADER.getKey(), capped)
+				.containsEntry(CustomHeaders.IDEMPOTENCY_KEY.getKey(), capped)
+				.containsEntry(RequestInterceptor.CLIENT_IP_MDC_KEY, capped);
+		assertThat(requestContext.getDeviceId()).isEqualTo(huge);
+		assertThat(requestContext.getIdempotencyKey()).isEqualTo(huge);
+	}
+
+	@Test
 	void mdcIsClearedAfterRequest_evenWhenChainThrows() throws Exception {
 		FilterChain failing = (req, res) -> {
 			throw new IllegalStateException("boom");
@@ -238,5 +276,109 @@ class RequestInterceptorTest {
 		}
 
 		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = DispatcherType.class, names = { "ASYNC", "ERROR" })
+	void redispatch_restoresTheRequestsMdc_withoutMintingANewId(DispatcherType dispatcherType) throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader("X-User-Id", "42");
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		interceptor.doFilter(request, response, new MockFilterChain());
+		redispatchAs(request, dispatcherType);
+		Map<String, String> mdcDuringRedispatch = new HashMap<>();
+
+		interceptor.doFilter(request, response, (req, res) -> mdcDuringRedispatch.putAll(MDC.getCopyOfContextMap()));
+
+		assertThat(mdcDuringRedispatch)
+				.containsEntry(CustomHeaders.REQUEST_ID_HEADER.getKey(), "minted-id")
+				.containsEntry(CustomHeaders.USER_ID_HEADER.getKey(), "42");
+		verify(idGenerator, times(1)).generateId();
+		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	@Test
+	void errorDispatch_ofARequestThisFilterNeverSaw_getsItsOwnRequestId() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		redispatchAs(request, DispatcherType.ERROR);
+		Map<String, String> mdcDuringDispatch = new HashMap<>();
+
+		interceptor.doFilter(request, new MockHttpServletResponse(),
+				(req, res) -> mdcDuringDispatch.putAll(MDC.getCopyOfContextMap()));
+
+		assertThat(mdcDuringDispatch).containsEntry(CustomHeaders.REQUEST_ID_HEADER.getKey(), "minted-id");
+		assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+	}
+
+	@Test
+	void debugBodyLog_keepsASmallBodyWhole() throws Exception {
+		List<String> lines = runWithDebugBodyLog(postWithBody("{\"name\": \"pen\"}"), readWholeBody(new byte[1][]));
+
+		assertThat(lines).containsExactly("Incoming request: POST /items | Body: {\"name\": \"pen\"}");
+	}
+
+	@Test
+	void debugBodyLog_cutsTheBodyAt2Kb_whileTheControllerStillReadsAllOfIt() throws Exception {
+		byte[][] readByController = new byte[1][];
+
+		List<String> lines = runWithDebugBodyLog(postWithBody("x".repeat(60 * 1024)), readWholeBody(readByController));
+
+		assertThat(readByController[0]).hasSize(60 * 1024);
+		assertThat(lines).containsExactly("Incoming request: POST /items | Body: "
+				+ "x".repeat(RequestInterceptor.MAX_LOGGED_BODY_BYTES) + " ...(cut at 2048 bytes)");
+	}
+
+	@Test
+	void debugBodyLog_bodyOfExactly2Kb_isNotMarkedCut() throws Exception {
+		String body = "y".repeat(RequestInterceptor.MAX_LOGGED_BODY_BYTES);
+
+		List<String> lines = runWithDebugBodyLog(postWithBody(body), readWholeBody(new byte[1][]));
+
+		assertThat(lines).containsExactly("Incoming request: POST /items | Body: " + body);
+	}
+
+	private MockHttpServletRequest postWithBody(String body) {
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/items");
+		request.setContent(body.getBytes(StandardCharsets.UTF_8));
+		return request;
+	}
+
+	/** Reads the body as a controller would, which is what fills the logging cache. */
+	private FilterChain readWholeBody(byte[][] into) {
+		return (req, res) -> into[0] = req.getInputStream().readAllBytes();
+	}
+
+	private List<String> runWithDebugBodyLog(MockHttpServletRequest request, FilterChain chain) throws Exception {
+		List<String> lines = new CopyOnWriteArrayList<>();
+		String loggerName = RequestInterceptor.class.getName();
+		LoggerContext logging = (LoggerContext) LogManager.getContext(false);
+		AbstractAppender capture = new AbstractAppender("capture", null, null, true, Property.EMPTY_ARRAY) {
+			@Override
+			public void append(LogEvent event) {
+				lines.add(event.getMessage().getFormattedMessage());
+			}
+		};
+		capture.start();
+		LoggerConfig loggerConfig = new LoggerConfig(loggerName, Level.DEBUG, false);
+		loggerConfig.addAppender(capture, Level.DEBUG, null);
+		logging.getConfiguration().addLogger(loggerName, loggerConfig);
+		logging.updateLoggers();
+		try {
+			interceptor.doFilter(request, new MockHttpServletResponse(), chain);
+			Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> !lines.isEmpty());
+			return lines;
+		} finally {
+			logging.getConfiguration().removeLogger(loggerName);
+			logging.updateLoggers();
+			capture.stop();
+		}
+	}
+
+	/** As the container does: an error dispatch also carries the error request attributes. */
+	private void redispatchAs(MockHttpServletRequest request, DispatcherType dispatcherType) {
+		request.setDispatcherType(dispatcherType);
+		if (dispatcherType == DispatcherType.ERROR) {
+			request.setAttribute(WebUtils.ERROR_REQUEST_URI_ATTRIBUTE, "/test/boom");
+		}
 	}
 }

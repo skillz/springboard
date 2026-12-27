@@ -8,6 +8,9 @@ import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Data;
 
 @Data
@@ -15,6 +18,9 @@ import lombok.Data;
 @JsonInclude(Include.NON_NULL)
 @Schema(description = "Standard request envelope. The short JSON keys (f/b/p/o/l) are intentional for wire size; their meanings are described per-field.")
 public abstract class BaseRequest<F, B> {
+
+	/** The largest page a client may ask for; a larger {@code l} is a 400 when the request is {@code @Valid}. */
+	public static final int MAX_LIMIT = 100;
 
 	@JsonProperty("f")
 	@Valid
@@ -31,10 +37,13 @@ public abstract class BaseRequest<F, B> {
 	private List<String> projections;
 
 	@JsonProperty("o")
+	@PositiveOrZero
 	@Schema(description = "Pagination offset, 0-indexed. Used together with limit on list endpoints.", example = "0")
 	private Integer offset;
 
 	@JsonProperty("l")
-	@Schema(description = "Page size for list endpoints.", example = "20")
+	@Positive
+	@Max(MAX_LIMIT)
+	@Schema(description = "Page size for list endpoints, 1 to 100.", example = "20")
 	private Integer limit;
 }
