@@ -56,6 +56,12 @@ Project skills in `.claude/skills/` load on demand when the task matches:
 | Changing, using or debugging any core/web component, the build, or bean wiring | `springboard-wiring` |
 | Creating a new module or auto-configured feature | `springboard-new-module` |
 
+Workflows in `.claude/workflows/` (run by asking Claude to run them by name):
+
+| Workflow | What it does |
+|---|---|
+| `springboard-perf-review` | Measured review of performance, memory, GC, thread safety and inherited defaults: five area reviewers, each finding reproduced by an independent verifier. Keep its `handled` / `declined` / `open` lists current (defaults in the script, or pass them as `args`). |
+
 Everything else: read the matching page before working on the topic.
 
 | Working on... | Read |
