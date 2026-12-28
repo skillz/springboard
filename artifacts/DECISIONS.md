@@ -230,3 +230,107 @@ Why springboard is built the way it is. Each entry records the decision, the alt
 - **Decision:** `BaseRequest.offset` (`o`) is `@PositiveOrZero`; `limit` (`l`) is `@Positive @Max(BaseRequest.MAX_LIMIT)`, 100. On a `@Valid` request an out-of-range value is a 400 in the standard envelope. Absent values stay `null` for the service to default.
 - **Alternatives:** Clamp silently in the getter, with a configurable maximum.
 - **Rationale:** Pagination is mandatory, but without a framework bound `l=1000000` reached the database. A 400 tells the client what is wrong, where clamping returns fewer rows than asked with no signal. A bean-validation bound is fixed at compile time; a service that needs a larger page validates its own request field.
+
+## D-032 · 2026-12-27 · springboard-redis: plain Redisson on a service-declared client, fail-fast defaults
+**Status:** Accepted
+
+- **Decision:** `springboard-redis` depends on plain `org.redisson:redisson` (4.9.0, which has Jackson 3 codecs and no compile dependency on jackson-databind 2). springboard never creates a `RedissonClient`. The service declares one as a bean, built with `RedissonClientBuilder`, and every bean in the module (`RedisClient`, `DistributedLockClient`, `RedisPubSubClient`, `RedisStreamClient`, `QueueFactory`) is `@ConditionalOnBean(RedissonClient.class)` and `@ConditionalOnMissingBean`. Other choices:
+  - **Builder defaults:** a command times out after 1 s and is retried once after a fixed 500 ms; connecting gets 1 s; 64 pooled connections per node (24 idle).
+  - **Codec:** values go through `TypedJsonJackson3Codec` on a copy of `DefaultObjectMapper` with `USE_BIG_DECIMAL_FOR_FLOATS`.
+  - **Queue properties:** under `springboard.redis.queue.*`, validated at startup.
+  - **Lock failure:** a lock not acquired, or an interrupt before or during the wait, throws `LockAcquireException` (409, `RedisErrorCode.LOCK_ACQUIRE_ERROR`). `unlock` releases even on an interrupted thread.
+  - **Executors:** `RedisStreamConsumer` and `Queue` own their executors (virtual threads for loops and jobs, a few named platform threads for scheduling and event dispatch) instead of using `Promise.runAsync`.
+  - **Tests:** integration tests run Redis in Testcontainers.
+- **Alternatives:** (a) Redisson's Spring Boot starter, or Spring Data Redis on Lettuce, configured from `spring.data.redis.*`. (b) springboard creates the client from its own properties. (c) The previous framework's defaults: 3 s timeout, 3 retries at 1.5 s. (d) Keep the previous `queue.*` property prefix. (e) Decode JSON decimals as `double`, as the previous framework did. (f) `Promise.runAsync` for the consumer and queue loops.
+- **Rationale:**
+  - **(a) and (b):** The Redisson starter binds Spring Boot's `RedisProperties`, which changed in Spring Boot 4, and it creates a client in every service that has the jar. A service-declared bean keeps connection details in the service and makes "no client, no Redis" explicit. Spring Data Redis would replace the whole API services already use (`RBatch`, `RLock`, streams, scripts).
+  - **(c):** Under virtual threads a hung Redis doesn't exhaust a thread pool; it piles up requests. At 3 s × (1 + 3 retries) + 4.5 s of delays a call held its request about 16 s. At 1 s and one retry it gives up in about 2.5 s (`RedisFailFastIntegrationTest` pauses the container and measures it). A service with slow scripts raises `timeoutMs`.
+  - **(d):** `queue.*` is a generic name a service may already use for its own settings. Every other springboard property sits under `springboard.*`.
+  - **(e):** The client's codec decodes untyped, so a decimal went through `double` before reaching the caller's type. `123456789012345678.90` came back as `1.2345678901234568E+17`, and `12.50` lost its scale. A money amount stored in Redis must read back exactly.
+  - **Locks:** found while porting. On a thread already interrupted, Redisson throws `RedisException(InterruptedException)` rather than `InterruptedException`, so callers got a 500 instead of the documented exception. Worse, an action inside `runWithLock` that left the flag set made `unlock` fail, and the watchdog then renewed the orphaned lock for as long as the JVM lived.
+  - **(f):** `close()` must stop the loops, drain in-flight work and wait for it within a bound, then interrupt as a last resort. That needs an executor the owner can shut down and await, which `Promise.runAsync` doesn't give. The stream consumer's threads are named after the stream, so they're identifiable in a thread dump.
+
+## D-033 · 2026-12-27 · springboard-redis: an area moves to its own Redis by bean name
+**Status:** Accepted
+
+- **Decision:** cache (`RedisClient`), locks (`DistributedLockClient`), messaging (`RedisPubSubClient`, `RedisStreamClient`) and the job queue (`QueueFactory`) each take their `RedissonClient` from `RedissonClients.forArea(RedisArea)`. That is the bean named `cacheRedissonClient`, `lockRedissonClient`, `messagingRedissonClient` or `queueRedissonClient` if the service declared one, otherwise the main client: the only `RedissonClient` bean not named for an area, or the `@Primary` one. Areas share an endpoint through one bean with several names. With no main client and no bean for the area, startup fails with a message naming the bean to add. A service with one client sees no change.
+- **Alternatives:** (a) Properties such as `springboard.redis.queue.client` naming the bean. (b) No change: the service marks one client `@Primary` and declares its own `RedisClient`, `QueueFactory` and so on with `@Qualifier`, which springboard's `@ConditionalOnMissingBean` beans back off for. (c) springboard creates one client per area from its own properties.
+- **Rationale:**
+  - **(a):** One more place to configure, and a typo in a property surfaces later than a bean name does. A bean name is the whole configuration; the endpoint behind it differs by environment through its yaml block (D-034), and locally every block can point at the same Redis.
+  - **(b):** Every service with two endpoints would repeat four bean declarations. Before this change a second `RedissonClient` bean without `@Primary` failed startup with an ambiguous-bean error that didn't say what to do.
+  - **(c):** Goes against D-032: connection details stay in the service.
+  - **Failing with no main client:** a service whose only client is `queueRedissonClient` would otherwise run its cache on the queue's Redis without saying so.
+
+## D-034 · 2026-12-27 · springboard-redis: `RedisEndpointConfig` binds an endpoint from yaml
+**Status:** Accepted
+
+- **Decision:** springboard ships `RedisEndpointConfig`, a `@Validated` bindable type holding one endpoint's settings (`mode`, `uri`, pool sizes, timeouts, retries, idle timeout, read mode), and `RedissonClientBuilder.from(RedisEndpointConfig)`. The service picks the yaml prefix and binds it with `@ConfigurationProperties` on a `@Bean` method, then builds its client from it. Only `uri` is required; an unset field keeps the builder's default, so defaults live in one place. In the same change the builder's minimum idle, when not set, became the smaller of 24 and the pool size: `connectionPoolSize(10)` alone used to fail at startup with "connectionPoolSize can't be lower than connectionMinimumIdleSize". An explicit minimum above the pool still fails.
+- **Alternatives:** (a) springboard binds `springboard.redis.{cache,lock,messaging,queue}.*` and creates the clients. (b) No type: each service writes its own binding, as services did on the previous framework (`cache.*` and `messaging.*` read by a config class in each service).
+- **Rationale:**
+  - **(a):** Goes against D-032: springboard would create clients and own their names, and a service could no longer choose its prefix or share one endpoint between areas by bean name (D-033).
+  - **(b):** Every service with Redis repeated the same dozen properties and the code passing each one to the builder.
+  - **Minimum idle:** found by moving the example service to yaml blocks. Lowering the pool is the common change for a small endpoint, and it shouldn't need a second setting to start.
+
+## D-035 · 2026-12-27 · springboard-redis: `RedisClient` sends non-idempotent calls once, takes `Duration` TTLs
+**Status:** Accepted
+
+- **Decision:**
+  - **Retries:** a call whose effect or answer a second run would change is sent with `retryAttempts(0)` and throws on a timeout, its outcome unknown. That covers Lua scripts (`executeScript`, `incrementCounterWithTTL`, `populateBitsIfAbsentWithTTL`), batches (`execute`), `getAndDeleteFromBucket`, `getAndSetInBucket`, pops, `deleteKeys`, and the set and sorted-set adds and removes that report a result. Plain writes and the idempotent internal scripts keep the client's retry.
+  - **TTLs:** every `*WithTTL` method takes a `java.time.Duration` (at least 1 ms, at most a century) instead of `long` + `TimeUnit`.
+  - **Batched reads:** an `*Async` read returns `RedisResult<T>`, a `RedisCommand` whose `get()` gives the reply after `execute` ran.
+  - **API:** the 21 additions from the review: bucket set-if-absent, keep-TTL, multi-get, get-and-set and sliding expiry; key TTL, expire, persist, multi-delete and count; map put-if-absent and increment; typed sorted-set reads with scores, score-range paging, score and rank lookups, trimming and pops; a set API; counter reads and decrements. Existence checks return `boolean`, not `Boolean`. `putAllInMap*` removes the field of a `null` property instead of skipping it. `incrementCounterWithTTL` also pins the TTL on a counter it finds without one.
+  - **Template cache:** `CacheKeyFormatter` caches at most 10,000 templates.
+- **Alternatives:** (a) Keep the retry everywhere and document that handlers must be idempotent. (b) Turn retries off client-wide. (c) Keep `long` + `TimeUnit` and add `Duration` overloads.
+- **Rationale:**
+  - **(a):** Measured: a Redis stall of 1 to 2 s ran one call per pooled connection twice (64 of 256 with the default pool) and reported each as a single success, so a counter over-counted and a get-and-delete handed one value to two callers. `RedisClientStallIntegrationTest` reproduces it with a paused container.
+  - **(b):** A retried plain `GET` or `SET` is safe and rides out a brief blip; turning that off makes every caller handle more timeouts for nothing.
+  - **(c):** Two forms of every TTL method doubles that part of the API. `Duration` is what the rest of springboard and Spring use, and springboard-redis hasn't shipped, so no caller has to move.
+  - **Template cache:** a template built from user input would otherwise grow the cache without bound.
+
+## D-036 · 2026-12-27 · springboard-redis: 50 subscriptions per connection; messaging off Redisson's shared threads
+**Status:** Accepted
+
+- **Decision:**
+  - **Subscriptions:** `subscriptionsPerConnection` defaults to 50 (was Redisson's 5), so a client has 2,500 subscriptions (50 connections × 50) shared by lock waiters, pub/sub channels and queue channels.
+  - **Pub/sub:** each subscription runs its handler on its own virtual thread, in arrival order, behind a backlog of 10,000 messages; past that messages are dropped with a rate-limited WARN.
+  - **Streams:** the consumer's reclaim walks the whole pending list each `reclaimInterval` with the `XAUTOCLAIM` cursor, in pages of `reclaimBatchSize` (100). A batch's handled entries are acked in one `XACK`. A group recreated after `NOGROUP` starts at id 0, not `$`. `blockTimeout` defaults to 1 s (was 5 s).
+- **Alternatives:** (a) Raise `subscription-connection-pool-size` instead. (b) Leave pub/sub handlers on Redisson's listener threads and document "keep handlers short". (c) An unbounded per-subscription backlog.
+- **Rationale:**
+  - **Subscriptions, (a):** measured: 300 lock waiters on different keys (each takes a subscription) exhausted the old 250 and failed with a timeout while the locks were free. More subscriptions per connection costs nothing at rest; more connections means more sockets per pod.
+  - **(b):** Redisson delivers every channel, lock release and queue event on 16 shared threads, so 16 slow handlers stalled every other channel and every lock waiter on the client.
+  - **(c):** A handler slower than the publish rate grew the heap until the pod died; pub/sub is lossy anyway, so dropping with a WARN is the better failure.
+  - **Streams:** the old reclaim always started from the head of the pending list, 10 entries per 30 s, so 30 entries that always fail hid every stranded entry behind them. A group recreated at `$` skipped entries written to the new stream before it came back. A 5 s block made shutdown wait 5 s per consumer, one after another.
+
+## D-037 · 2026-12-27 · springboard-redis: queue defaults and worker bounds
+**Status:** Accepted
+
+- **Decision:**
+  - **Defaults:** `remove-on-success` and `activate-delayed-jobs` default to `true` (were `false`).
+  - **Pool guard:** `Queue.process` logs a WARN when the worker fetchers of every queue on one `RedissonClient` leave fewer than a quarter of its pool (at least 8 connections) free.
+  - **Timeouts:** a timed-out handler that ignores the interrupt keeps its worker's concurrency slot until it returns.
+  - **Close:** `WorkerLoop.stop()` no longer interrupts fetchers; each finishes its pop (at most `poll-timeout`) and the job it returns runs.
+  - **Failure callbacks:** this instance's `onRetrying` / `onFailed` / `onFailedFatal` go through a second dispatcher thread that blocks the worker when full instead of dropping, as one task per outcome.
+  - **Job cache:** with `store-jobs`, a terminal event that arrives before the cache put is remembered for a minute (up to 10,000 ids) so the late put is undone, and `getJob` doesn't cache a finished job.
+- **Alternatives:** (a) Keep the old defaults and document them. (b) Fail startup instead of warning on the pool guard. (c) Release the slot on timeout and cap abandoned handlers separately. (d) Run failure callbacks on the worker's own thread.
+- **Rationale:**
+  - **(a):** measured: with `remove-on-success: false` every succeeded job stays in Redis forever (about 300 bytes each, 2.6 GB a day at 100 jobs/s), sharing memory and eviction with the cache it falls back to. With `activate-delayed-jobs: false` on every instance, delayed jobs and retry backoffs never run, which a new service finds out in production.
+  - **Pool guard, (b):** at worker concurrency equal to the pool size, a cache `GET` on the same client went from 0.2 ms to about 1 s with no error. A WARN names the fix without stopping a service whose numbers are deliberate.
+  - **Timeouts, (c):** measured: at `concurrency` 1, five timed-out handlers that ignored interrupts ran at once. Holding the slot keeps `concurrency` meaning what it says with no second limit to configure.
+  - **Close:** measured: closing a worker during a pop left 4 to 6 jobs in `active` with nobody running them until another pod's stall check, 7 to 10 s later.
+  - **Failure callbacks, (d):** measured: a slow `onSucceeded` listener filled the shared dispatcher, and 53% of `onFailedFatal` callbacks were dropped with it. On the worker's thread, a listener would be called from many threads at once; a second dispatcher keeps it to two.
+  - **Job cache:** measured: a `store-jobs` producer kept 24 to 93 stale entries per 5,000 jobs that answered `CREATED` for jobs that had succeeded.
+
+## D-038 · 2026-12-27 · springboard-redis: no retry on PUBLISH and queue scripts; lock, stream and queue shutdown fixes
+**Status:** Accepted. Supersedes the stream page size in D-036 and the close bullet in D-037.
+
+- **Decision:**
+  - **Retries:** the D-035 rule now also covers `RedisPubSubClient.publish`/`publishRaw` and the job queue's Lua scripts and `saveAll` pipeline, all sent with `retryAttempts(0)`.
+  - **Locks:** an interrupt during an acquire cancels the attempt instead of unlocking. If the attempt still takes the lock afterwards, Redisson undoes that one hold. `runWithLock`/`callWithLock` log a release failure after a successful action and return its result.
+  - **Streams:** reclaim pages are `batchSize`, and the `reclaimBatchSize` option is gone. A batch stops before its next entry once `close()` has begun.
+  - **Queue:** a fetcher's pop that returns after `stop()`, or whose job the closing executor refuses, puts the id back in `waiting` instead of running it. A timed-out handler that never started is not waited for.
+- **Alternatives:** (a) Require `close-timeout` > `poll-timeout` instead of requeueing. (b) Keep `reclaimBatchSize` and document that it must be handled within `reclaimIdle`. (c) On an interrupted acquire, compare the hold count before and after.
+- **Rationale:**
+  - **Retries:** measured: with a 2.2 s stall, the retried PUBLISH reached the subscriber twice, and `save()` and `saveAll` enqueued every job twice. Every mutating queue script repeats its effect when sent again.
+  - **Locks:** a release failure after success throws only to invite a retry of work already done, while the lease expires on its own. (c) would cost a round trip per interrupt and still guess when the attempt is still in flight.
+  - **(a):** a validation would break existing configs, and closing would still drop a late pop. Requeueing keeps the job one script away from another worker.
+  - **(b):** an `XAUTOCLAIM` page resets every claimed entry's idle time at once. A page bigger than what can be handled in `reclaimIdle` is claimed again by another pod and run twice. `batchSize` is already what `close()` budgets for.

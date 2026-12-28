@@ -14,7 +14,7 @@ com.example.<service>
 ├── <Service>Application.java     @SpringBootApplication entry point
 ├── infra/                        cross-cutting endpoints (e.g. HealthController for /health + /ready)
 ├── config/                       @Bean wiring the service needs (*Config, *ClientConfig)
-├── cache/                        service-local CacheKeys enum (once springboard-redis exists)
+├── cache/                        service-local CacheKeys enum of %{name} key templates (springboard-redis CacheKeyFormatter)
 ├── exception/                    <Service>ErrorCode enum, service exceptions, service @RestControllerAdvice
 ├── client/<api>/                 *Client per external provider; its wire types in client/<api>/dto/
 ├── data/

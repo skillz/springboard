@@ -47,6 +47,7 @@
     <module>core</module>
     <module>web</module>
     <module>jpa</module>
+    <module>redis</module>
   </modules>
 
   <dependencies>

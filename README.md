@@ -31,8 +31,9 @@ That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step b
 | `springboard-core` | Automatically, from the parent | Log4j 2, actuator + Prometheus, validation, Jackson 3, Guava, Apache Commons; `SpringboardException` + `ErrorCode`, `Response`/`BaseRequest` envelope, `BaseDto`/`BaseMapper`, `Promise`, `CurrencyUtil`, `MetricsClient`, MDC propagation — [artifacts/core.md](artifacts/core.md) |
 | `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [artifacts/web.md](artifacts/web.md) |
 | `springboard-jpa` | Version-less dependency | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults — [artifacts/jpa.md](artifacts/jpa.md) |
+| `springboard-redis` | Version-less dependency | Redisson with a fail-fast client builder, `RedisClient` (buckets, keys, hashes, sorted sets, sets, counters, bitmaps, scripts, batches), `CacheKeyFormatter`, distributed locks, pub/sub, streams, job queue; the service declares its own `RedissonClient` — [artifacts/redis.md](artifacts/redis.md) |
 
-Planned: `springboard-mongo`, `springboard-redis`, `springboard-kafka`, `springboard-http`.
+Planned: `springboard-mongo`, `springboard-kafka`, `springboard-http`.
 
 ## Develop
 
