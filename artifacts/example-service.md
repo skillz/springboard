@@ -1,6 +1,6 @@
 # Example: cashier-service
 
-A wallet feature written against `springboard-core`, `springboard-web` and `springboard-jpa`, with imports: Postgres with a read replica, a Dao that keeps entities to itself, a bulk insert, and a test. Everything here was compiled and run against the local Docker stack (the `local` repository next to this one) and Testcontainers. Module details: [core.md](core.md), [web.md](web.md), [jpa.md](jpa.md).
+A wallet feature written against `springboard-core`, `springboard-web`, `springboard-jpa` and `springboard-redis`, with imports: Postgres with a read replica, a Dao that keeps entities to itself, a bulk insert, a Redis cache, rate limit, lock and background job, and a test. Everything here was compiled and run against the local Docker stack (the `local` repository next to this one) and Testcontainers. Module details: [core.md](core.md), [web.md](web.md), [jpa.md](jpa.md), [redis.md](redis.md).
 
 ## Dependencies and configuration
 
@@ -13,6 +13,10 @@ A wallet feature written against `springboard-core`, `springboard-web` and `spri
   <dependency>
     <groupId>com.springboard</groupId>
     <artifactId>springboard-jpa</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>com.springboard</groupId>
+    <artifactId>springboard-redis</artifactId>
   </dependency>
 </dependencies>
 ```
@@ -34,6 +38,13 @@ springboard:
   datasource:
     reader:
       url: jdbc:postgresql://localhost:5433/springboard?reWriteBatchedInserts=true
+# One block per Redis endpoint, bound to RedisEndpointConfig. Only uri is required; anything left out
+# keeps RedissonClientBuilder's default (1 s timeout, 1 retry, 64 connections).
+cache:                                  # cache, rate limit, locks
+  uri: ${CACHE_URI:redis://localhost:6379}
+queue:                                  # deposit receipts; its own server in production, the same one locally
+  uri: ${QUEUE_REDIS_URI:redis://localhost:6379}
+  connection-pool-size: ${QUEUE_REDIS_CONNECTION_POOL_SIZE:16}
 ```
 
 Leave out `springboard.datasource.reader` and every query goes to the primary, as in an environment with no replica. `url: ${DB_READER_URL:}` keeps one config for both: a blank reader URL leaves routing off. On AWS Aurora, the writer URL is the cluster endpoint and the reader URL is the `cluster-ro` endpoint; [jpa.md](jpa.md#aws-aurora-and-rds) has the details.
@@ -51,7 +62,8 @@ import lombok.RequiredArgsConstructor;
 public enum CashierErrorCode implements ErrorCode {
     WALLET_NOT_FOUND("wallet not found: userId=%d currency=%s", "We couldn't find that wallet."),
     CURRENCY_MISMATCH("currency mismatch: wallet=%s request=%s", "That currency isn't supported for this wallet."),
-    BALANCE_LOW("insufficient balance: available=%d required=%d", "You don't have enough balance.");
+    BALANCE_LOW("insufficient balance: available=%d required=%d", "You don't have enough balance."),
+    DEPOSIT_RATE_LIMITED("too many deposits: userId=%d count=%d", "You're depositing too fast. Please wait a minute and try again.");
 
     private final String debugTemplate;
     private final String userMessage;
@@ -178,7 +190,7 @@ public interface WalletMapper extends BaseMapper<WalletDto, WalletEntity> {
 
 ## Repository and Dao
 
-Only the Dao touches the repository, and only DTOs cross it. `saveAndFlush` matters inside a transaction: Hibernate bumps `version` and `updatedAt` when it flushes, so mapping after a plain `save` would return the old values.
+Only the Dao touches the repository, and only DTOs cross it. `saveAndFlush` matters inside a transaction: Hibernate bumps `version` and `updatedAt` when it flushes, so mapping after a plain `save` would return the old values. Cache-aside lives here too: `findCachedByUserIdAndCurrency` reads Redis first and the database on a miss. The uncached `findByUserIdAndCurrency` stays for writes, which must see the row as it is.
 
 ```java
 package com.example.cashier.domain.wallet.repository;
@@ -206,6 +218,7 @@ public interface WalletJpaRepository extends JpaRepository<WalletEntity, Long> {
 ```java
 package com.example.cashier.domain.wallet.dao;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -214,6 +227,9 @@ import org.springframework.data.domain.ScrollPosition;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.springboard.redis.cache.CacheKeyFormatter;
+import com.springboard.redis.cache.RedisClient;
+import com.example.cashier.cache.CacheKeys;
 import com.example.cashier.domain.wallet.model.WalletDto;
 import com.example.cashier.domain.wallet.model.WalletMapper;
 import com.example.cashier.domain.wallet.repository.WalletJpaRepository;
@@ -225,13 +241,30 @@ import lombok.RequiredArgsConstructor;
 public class WalletDao {
 
     private static final int INSERT_BATCH_SIZE = 500;
+    private static final Duration WALLET_CACHE_TTL = Duration.ofSeconds(30);
 
     private final WalletJpaRepository walletJpaRepository;
     private final WalletMapper walletMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final RedisClient redisClient;
 
     public Optional<WalletDto> findByUserIdAndCurrency(Long userId, String currency) {
         return walletJpaRepository.findByUserIdAndCurrency(userId, currency).map(walletMapper::fromEntity);
+    }
+
+    /** Cache-aside: Redis first, the database on a miss, then cached for 30 s. */
+    public Optional<WalletDto> findCachedByUserIdAndCurrency(Long userId, String currency) {
+        String key = walletKey(userId, currency);
+        return redisClient.getFromBucket(key, WalletDto.class)
+                .or(() -> findByUserIdAndCurrency(userId, currency)
+                        .map(wallet -> {
+                            redisClient.setInBucketWithTTL(key, wallet, WALLET_CACHE_TTL);
+                            return wallet;
+                        }));
+    }
+
+    public void evictCached(Long userId, String currency) {
+        redisClient.deleteBucket(walletKey(userId, currency));
     }
 
     public List<WalletDto> findByUserId(Long userId, int offset, int limit) {
@@ -258,6 +291,10 @@ public class WalletDao {
                     ps.setString(2, wallet.getCurrency());
                     ps.setLong(3, wallet.getBalance());
                 });
+    }
+
+    private String walletKey(Long userId, String currency) {
+        return CacheKeyFormatter.getDataKey(CacheKeys.WALLET.getTemplate(), userId.toString(), currency);
     }
 }
 ```
@@ -349,6 +386,14 @@ public class WalletController {
                 .build();
     }
 
+    @PostMapping("/balance")
+    @Operation(summary = "One of the caller's wallets, by currency")
+    public Response<WalletDto> balance(@Valid @RequestBody WalletRequest request) {
+        Long userId = requestContext.requireUserId();
+        WalletDto wallet = walletService.get(userId, request.getFilters().getCurrency());
+        return Response.<WalletDto>builder().status(ResponseStatus.SUCCESS).data(wallet).build();
+    }
+
     @PostMapping("/deposit")
     @Operation(summary = "Credit the caller's wallet")
     public Response<WalletDto> deposit(@Valid @RequestBody WalletRequest request) {
@@ -364,11 +409,15 @@ public class WalletController {
 
 The service owns the transactions. Reads are `@Transactional(readOnly = true)`, so they go to the replica. `deposit` makes its remote calls first and then opens a read-write transaction with `TransactionTemplate`, so no connection is held across a network call. An annotated private method would also be self-invocation, which Spring ignores.
 
+Redis in `deposit`, in order: a per-user rate limit (`incrementCounterWithTTL`, a fixed one-minute window), a lock per wallet around the transaction, eviction of the cached wallet once the transaction has committed, and a receipt job on a queue.
+
 ```java
 package com.example.cashier.domain.wallet.service;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -376,11 +425,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.springboard.exception.NotFoundException;
 import com.springboard.metrics.MetricsClient;
+import com.springboard.redis.cache.CacheKeyFormatter;
+import com.springboard.redis.cache.RedisClient;
+import com.springboard.redis.lock.DistributedLockClient;
+import com.springboard.redis.queue.QueueFactory;
 import com.springboard.utils.Promise;
+import com.example.cashier.cache.CacheKeys;
 import com.example.cashier.data.request.WalletRequest;
 import com.example.cashier.domain.wallet.dao.WalletDao;
+import com.example.cashier.domain.wallet.model.DepositReceipt;
 import com.example.cashier.domain.wallet.model.WalletDto;
 import com.example.cashier.exception.CashierErrorCode;
+import com.example.cashier.exception.TooManyRequestsException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -391,10 +447,14 @@ import lombok.extern.slf4j.Slf4j;
 public class WalletService {
 
     private static final int DEFAULT_LIMIT = 20;    // l above BaseRequest.MAX_LIMIT is already a 400
+    private static final long MAX_DEPOSITS_PER_MINUTE = 10;
 
     private final WalletDao walletDao;
     private final TransactionTemplate transactionTemplate;
     private final MetricsClient metricsClient;
+    private final RedisClient redisClient;
+    private final DistributedLockClient lockClient;
+    private final QueueFactory queueFactory;
 
     @Transactional(readOnly = true)     // runs on the reader when one is configured
     public List<WalletDto> search(Long userId, WalletRequest request) {
@@ -408,21 +468,47 @@ public class WalletService {
         return Math.toIntExact(walletDao.countByUserId(userId));
     }
 
+    @Transactional(readOnly = true)
+    public WalletDto get(Long userId, String currency) {
+        return walletDao.findCachedByUserIdAndCurrency(userId, currency)
+                .orElseThrow(() -> new NotFoundException(CashierErrorCode.WALLET_NOT_FOUND, userId, currency));
+    }
+
     public WalletDto deposit(Long userId, String idempotencyKey, WalletDto body) {
+        // Fixed one-minute window: the counter's TTL is pinned by the first deposit in the window.
+        String rateKey = CacheKeyFormatter.getDataKey(CacheKeys.DEPOSIT_RATE.getTemplate(), userId.toString());
+        long recent = redisClient.incrementCounterWithTTL(rateKey, Duration.ofMinutes(1));
+        if (recent > MAX_DEPOSITS_PER_MINUTE) {
+            throw new TooManyRequestsException(CashierErrorCode.DEPOSIT_RATE_LIMITED, userId, recent);    // 429
+        }
+
         // Remote checks run in parallel on virtual threads, before the transaction opens, so no
         // DB connection is held across them. Log lines inside carry the caller's X-Req-Id / X-User-Id.
         Promise.all(List.of(
                 () -> limitsFor(userId),
                 () -> riskScore(userId)));
 
-        // Read and write in one read-write transaction: the read goes to the writer (no replica lag),
-        // and @Version rejects the update if another deposit changed the wallet in between.
-        WalletDto wallet = transactionTemplate.execute(status -> {
-            WalletDto current = walletDao.findByUserIdAndCurrency(userId, body.getCurrency())
-                    .orElseThrow(() -> new NotFoundException(CashierErrorCode.WALLET_NOT_FOUND, userId, body.getCurrency()));
-            current.setBalance(current.getBalance() + body.getBalance());
-            return walletDao.save(current);
-        });
+        // The lock queues concurrent deposits to one wallet instead of failing all but one on @Version.
+        // Same template as the cache key, under the Lock: prefix. Not free in 2 s: 409.
+        String walletLock = CacheKeyFormatter.getLockKey(CacheKeys.WALLET.getTemplate(), userId.toString(), body.getCurrency());
+        WalletDto wallet = lockClient.callWithLock(walletLock, 2, TimeUnit.SECONDS, () ->
+                transactionTemplate.execute(status -> {
+                    WalletDto current = walletDao.findByUserIdAndCurrency(userId, body.getCurrency())
+                            .orElseThrow(() -> new NotFoundException(CashierErrorCode.WALLET_NOT_FOUND, userId, body.getCurrency()));
+                    current.setBalance(current.getBalance() + body.getBalance());
+                    return walletDao.save(current);
+                }));
+
+        // After commit. A read on a lagging replica can still re-cache the old balance; the 30 s TTL bounds that.
+        walletDao.evictCached(userId, body.getCurrency());
+
+        // The receipt goes out in the background, retried with backoff if it fails.
+        queueFactory.queue(DepositReceipt.QUEUE, DepositReceipt.class)
+                .createJob(new DepositReceipt(userId, body.getCurrency(), body.getBalance(), wallet.getBalance()))
+                .retries(3)
+                .backoff("exponential", 1_000)
+                .save();
+
         metricsClient.incrementCounter("cashier.deposit", "currency", body.getCurrency(), "outcome", "ok");
         return wallet;
     }
@@ -437,6 +523,143 @@ public class WalletService {
     // limitsFor, riskScore: calls to other services
 }
 ```
+
+## Redis: client, keys and a background job
+
+Declaring a `RedissonClient` is what turns springboard-redis on: without the bean, no Redis beans exist and nothing connects. `RedissonClientBuilder`'s defaults fail a call against an unresponsive Redis in about 2.5 s ([redis.md](redis.md)).
+
+Each endpoint is a top-level block in `application.yaml` (the prefix is the service's choice) bound to `RedisEndpointConfig` (mode, uri, pool sizes, timeouts, retries; only `uri` is required), and `RedissonClientBuilder.from` turns it into a client. The bean name says what an endpoint serves: `queueRedissonClient` takes the job queue, and everything else stays on `redissonClient`. Locally both blocks point at the same Redis; production sets `QUEUE_REDIS_URI` to another server. A service with one Redis keeps one block and one client. The other names are `cacheRedissonClient`, `lockRedissonClient` and `messagingRedissonClient`; one bean can carry several, as in `@Bean(name = {"messagingRedissonClient", "queueRedissonClient"})`. With two clients, inject the one you want by name (`RedissonClient queueRedissonClient`), as the test below does.
+
+```java
+package com.example.cashier.config;
+
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.springboard.redis.cache.RedisEndpointConfig;
+import com.springboard.redis.cache.RedissonClientBuilder;
+
+@Configuration
+public class RedisConfig {
+
+    @Bean
+    @ConfigurationProperties("cache")
+    public RedisEndpointConfig cacheEndpoint() {
+        return new RedisEndpointConfig();
+    }
+
+    @Bean
+    @ConfigurationProperties("queue")
+    public RedisEndpointConfig queueEndpoint() {
+        return new RedisEndpointConfig();
+    }
+
+    // The main client. Declaring it is what turns on RedisClient, DistributedLockClient and QueueFactory.
+    @Bean(destroyMethod = "shutdown")
+    public RedissonClient redissonClient(RedisEndpointConfig cacheEndpoint,
+            @Value("${spring.application.name}") String applicationName) {
+        return RedissonClientBuilder.from(cacheEndpoint).applicationName(applicationName).build();
+    }
+
+    // The bean name moves the job queue onto this endpoint; everything else stays on redissonClient.
+    @Bean(destroyMethod = "shutdown")
+    public RedissonClient queueRedissonClient(RedisEndpointConfig queueEndpoint,
+            @Value("${spring.application.name}") String applicationName) {
+        return RedissonClientBuilder.from(queueEndpoint).applicationName(applicationName + "-queue").build();
+    }
+}
+```
+
+Key templates live in one enum per service. `CacheKeyFormatter` adds the prefix, so one template serves the cached wallet (`Data:Wallet:42:USD`) and its lock (`Lock:Wallet:42:USD`).
+
+```java
+package com.example.cashier.cache;
+
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+
+/** Key templates for CacheKeyFormatter; it adds the Data: / Lock: / Queue: prefix. */
+@Getter
+@RequiredArgsConstructor
+public enum CacheKeys {
+
+    WALLET("Wallet:%{userId}:%{currency}"),
+    DEPOSIT_RATE("Deposit:%{userId}:Rate");
+
+    private final String template;
+}
+```
+
+The rate limit needs a 429, so the service gets its own exception; the web layer maps it to the standard envelope with no handler.
+
+```java
+package com.example.cashier.exception;
+
+import com.springboard.exception.ErrorCode;
+import com.springboard.exception.SpringboardException;
+
+public class TooManyRequestsException extends SpringboardException {
+
+    public TooManyRequestsException(ErrorCode errorCode, Object... args) {
+        super(429, errorCode, args);
+    }
+}
+```
+
+The receipt is a job on the `deposit-receipts` queue. Its payload is a plain record, stored as JSON.
+
+```java
+package com.example.cashier.domain.wallet.model;
+
+/** Payload of a deposit-receipts job. */
+public record DepositReceipt(Long userId, String currency, Long amount, Long balance) {
+
+    public static final String QUEUE = "deposit-receipts";
+}
+```
+
+```java
+package com.example.cashier.domain.wallet.job;
+
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+
+import com.springboard.redis.queue.QueueFactory;
+import com.example.cashier.domain.wallet.model.DepositReceipt;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class DepositReceiptWorker {
+
+    private final QueueFactory queueFactory;
+
+    // Start consuming once the app is up; QueueFactory closes the queue (draining in-flight jobs) on shutdown.
+    @EventListener(ApplicationReadyEvent.class)
+    public void start() {
+        queueFactory.queue(DepositReceipt.QUEUE, DepositReceipt.class)
+                .newWorker()
+                .concurrency(4)
+                .handler(job -> {
+                    DepositReceipt receipt = job.getData();
+                    log.info("receipt: user {} deposited {} {}, balance {}",      // logs under the depositor's X-Req-Id
+                            receipt.userId(), receipt.amount(), receipt.currency(), receipt.balance());
+                    return null;
+                })
+                .onFailed((job, error) -> log.warn("receipt job {} failed for good", job.getId(), error))
+                .start();
+    }
+}
+```
+
+Every pod that starts the worker takes jobs from the same queue, and each job runs once. A job whose worker dies mid-run is picked up again after the stall check (`springboard.redis.queue.stall-interval`, 5 s). Delayed jobs are promoted by every instance with `springboard.redis.queue.activate-delayed-jobs` on (the default), and a succeeded job is deleted from Redis (`remove-on-success`, also on by default). The four workers hold four of the queue client's pooled connections while they wait; startup warns when a client's workers leave less than a quarter of its pool free.
 
 ## Scheduled job
 
@@ -477,7 +700,7 @@ public class PendingDepositSweeper {
 
 ## Test
 
-JUnit 5, Mockito, AssertJ and Spring's test support come with the parent. For Postgres, add Testcontainers (the Spring Boot BOM manages the versions):
+JUnit 5, Mockito, AssertJ and Spring's test support come with the parent. For Postgres and Redis, add Testcontainers, and Awaitility to wait for the background job (the Spring Boot BOM manages the versions):
 
 ```xml
 <dependency>
@@ -495,34 +718,46 @@ JUnit 5, Mockito, AssertJ and Spring's test support come with the parent. For Po
   <artifactId>testcontainers-junit-jupiter</artifactId>
   <scope>test</scope>
 </dependency>
+<dependency>
+  <groupId>org.awaitility</groupId>
+  <artifactId>awaitility</artifactId>
+  <scope>test</scope>
+</dependency>
 ```
 
-`@ServiceConnection` points the writer and Flyway at the container. The reader URL from `application.yaml` must be overridden too, or reads would go to the configured replica.
+`@ServiceConnection` points the writer and Flyway at the container. The reader URL from `application.yaml` must be overridden too, or reads would go to the configured replica. Redis has no service connection here (the clients are the service's own beans), so both endpoint URIs are set to the Redis container.
 
 ```java
 package com.example.cashier.domain.wallet.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.springboard.exception.NotFoundException;
+import com.springboard.redis.queue.QueueFactory;
 import com.example.cashier.data.request.WalletRequest;
+import com.example.cashier.domain.wallet.model.DepositReceipt;
 import com.example.cashier.domain.wallet.model.WalletDto;
+import com.example.cashier.exception.TooManyRequestsException;
 
 @Testcontainers
 @SpringBootTest
@@ -532,10 +767,15 @@ class WalletServiceTest {
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
 
+    @Container
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
+
     // application.yaml points the reader at a replica; in the test, read from the same container.
     @DynamicPropertySource
     static void reader(DynamicPropertyRegistry registry) {
         registry.add("springboard.datasource.reader.url", postgres::getJdbcUrl);
+        registry.add("cache.uri", () -> "redis://" + redis.getHost() + ":" + redis.getMappedPort(6379));
+        registry.add("queue.uri", () -> "redis://" + redis.getHost() + ":" + redis.getMappedPort(6379));
     }
 
     @Autowired
@@ -544,9 +784,16 @@ class WalletServiceTest {
     @Autowired
     JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    RedissonClient redissonClient;
+
+    @Autowired
+    QueueFactory queueFactory;
+
     @BeforeEach
-    void emptyTable() {
+    void emptyStores() {
         jdbcTemplate.execute("TRUNCATE wallet");
+        redissonClient.getKeys().flushall();
     }
 
     private WalletRequest page(int offset, int limit) {
@@ -598,6 +845,111 @@ class WalletServiceTest {
         assertThatThrownBy(() -> walletService.deposit(42L, "key-1", WalletDto.builder().currency("USD").balance(1L).build()))
                 .isInstanceOf(NotFoundException.class);
     }
+
+    @Test
+    void get_servesFromTheCache_untilADepositEvictsIt() {
+        walletService.openWallets(List.of(42L), "USD");
+        assertThat(walletService.get(42L, "USD").getBalance()).isEqualTo(0L);
+
+        jdbcTemplate.update("UPDATE wallet SET balance = 999 WHERE user_id = 42");
+        assertThat(walletService.get(42L, "USD").getBalance()).as("cached").isEqualTo(0L);
+
+        walletService.deposit(42L, "key-1", WalletDto.builder().currency("USD").balance(1L).build());
+        assertThat(walletService.get(42L, "USD").getBalance()).as("evicted, read again").isEqualTo(1_000L);
+    }
+
+    @Test
+    void deposit_pastTenAMinute_is429() {
+        walletService.openWallets(List.of(42L), "USD");
+        for (int i = 0; i < 10; i++) {
+            walletService.deposit(42L, "key-" + i, WalletDto.builder().currency("USD").balance(1L).build());
+        }
+
+        assertThatThrownBy(() -> walletService.deposit(42L, "key-10", WalletDto.builder().currency("USD").balance(1L).build()))
+                .isInstanceOf(TooManyRequestsException.class)
+                .extracting(e -> ((TooManyRequestsException) e).getHttpStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void deposit_sendsAReceiptInTheBackground() {
+        walletService.openWallets(List.of(42L), "USD");
+
+        walletService.deposit(42L, "key-1", WalletDto.builder().currency("USD").balance(500L).build());
+
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(queueFactory.queue(DepositReceipt.QUEUE, DepositReceipt.class).checkHealth().succeeded()).isEqualTo(1));
+    }
+}
+```
+
+With the queue endpoint on its own server, receipts go there and the cache and rate limit stay on the main one. Two Redis containers check both sides:
+
+```java
+package com.example.cashier.domain.wallet.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Duration;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import com.example.cashier.domain.wallet.model.WalletDto;
+
+/** Two Redis servers: receipts go to the queue's, the cache and rate limit stay on the main one. */
+@Testcontainers
+@SpringBootTest
+class QueueOnItsOwnRedisTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    @Container
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
+
+    @Container
+    static GenericContainer<?> queueRedis = new GenericContainer<>("redis:7.4-alpine").withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void endpoints(DynamicPropertyRegistry registry) {
+        registry.add("springboard.datasource.reader.url", postgres::getJdbcUrl);
+        registry.add("cache.uri", () -> "redis://" + redis.getHost() + ":" + redis.getMappedPort(6379));
+        registry.add("queue.uri", () -> "redis://" + queueRedis.getHost() + ":" + queueRedis.getMappedPort(6379));
+    }
+
+    @Autowired
+    WalletService walletService;
+
+    @Autowired
+    RedissonClient redissonClient;          // the main client: the field name picks the bean
+
+    @Autowired
+    RedissonClient queueRedissonClient;
+
+    @Test
+    void receiptsGoToTheQueueRedis_cacheAndRateLimitStayOnTheMain() {
+        walletService.openWallets(List.of(7L), "USD");
+        walletService.get(7L, "USD");
+        walletService.deposit(7L, "key-1", WalletDto.builder().currency("USD").balance(100L).build());
+
+        await().atMost(Duration.ofSeconds(10)).until(() ->
+                queueRedissonClient.getKeys().getKeysStreamByPattern("Queue:deposit-receipts:*").findAny().isPresent());
+        assertThat(redissonClient.getKeys().getKeysStreamByPattern("Queue:*").count()).isZero();
+        assertThat(redissonClient.getKeys().countExists("Data:Deposit:7:Rate")).isEqualTo(1);
+        assertThat(queueRedissonClient.getKeys().getKeysStreamByPattern("Data:*").count()).isZero();
+    }
 }
 ```
 
@@ -625,6 +977,28 @@ curl -s -X POST localhost:8080/wallets/deposit \
 {"d":{"bal":12500,"crat":"2026-12-26T09:47:40.548317Z","currency":"USD","id":1,"uid":42,"upat":"2026-12-26T09:47:41.850417Z","v":1},"s":1}
 ```
 
+One wallet, from the cache after the first read:
+
+```bash
+curl -s -X POST localhost:8080/wallets/balance \
+  -H 'Content-Type: application/json' -H 'X-User-Id: 42' \
+  -d '{"f":{"currency":"USD"}}'
+```
+
+```json
+{"d":{"bal":0,"crat":"2026-12-27T07:44:42.476042Z","currency":"USD","id":1,"uid":42,"upat":"2026-12-27T07:44:42.476042Z","v":0},"s":1}
+```
+
+The eleventh deposit in a minute is refused with HTTP 429, and each receipt logs under the depositor's `X-Req-Id`:
+
+```json
+{"m":"You're depositing too fast. Please wait a minute and try again.","s":0}
+```
+
+```
+[INFO ] [] [01MAV7AZ7CKSW6YR83CP7H0GBN] [--] [--] c.e.c.d.w.j.DepositReceiptWorker - receipt: user 42 deposited 12500 USD, balance 12500
+```
+
 Failures, e.g. a deposit to a wallet that doesn't exist, or no `X-User-Id`:
 
 ```json
@@ -644,6 +1018,10 @@ Failures, e.g. a deposit to a wallet that doesn't exist, or no `X-User-Id`:
 | `MetricsClient` | `com.springboard.metrics.MetricsClient` |
 | `RequestContext` (springboard-web) | `com.springboard.web.context.RequestContext` |
 | `BaseJpaEntity` (springboard-jpa) | `com.springboard.jpa.domain.BaseJpaEntity` |
+| `RedissonClientBuilder`, `RedisEndpointConfig`, `RedisClient`, `CacheKeyFormatter` (springboard-redis) | `com.springboard.redis.cache.*` |
+| `DistributedLockClient`, `LockAcquireException` (springboard-redis) | `com.springboard.redis.lock.*` |
+| `QueueFactory`, `Queue`, `Job` (springboard-redis) | `com.springboard.redis.queue.*` |
+| `RedissonClient` | `org.redisson.api.RedissonClient` |
 | `JpaRepository`, `Limit`, `ScrollPosition`, `Window` | `org.springframework.data.jpa.repository.*`, `org.springframework.data.domain.*` |
 | `@Transactional`, `TransactionTemplate` | `org.springframework.transaction.annotation.Transactional`, `org.springframework.transaction.support.TransactionTemplate` |
 | Jackson annotations (`@JsonProperty`, …) | `com.fasterxml.jackson.annotation.*` |

@@ -1,0 +1,2 @@
+com.springboard.redis.SpringboardRedisAutoConfiguration
+com.springboard.redis.queue.SpringboardQueueAutoConfiguration

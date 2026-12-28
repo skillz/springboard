@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.springboard</groupId>
+    <artifactId>springboard-build</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <relativePath>../build/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>springboard-redis</artifactId>
+  <packaging>jar</packaging>
+  <name>Springboard Redis</name>
+  <description>
+    Opt-in Redis on Redisson: RedissonClientBuilder, RedisClient with batched commands,
+    CacheKeyFormatter, DistributedLockClient, pub/sub, streams and a Redis-backed job queue.
+    A service that uses Redis adds it and declares its own RedissonClient bean.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.springboard</groupId>
+      <artifactId>springboard-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.redisson</groupId>
+      <artifactId>redisson</artifactId>
+    </dependency>
+
+    <!-- Integration tests run Redis in Docker; they are skipped where Docker is absent. -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.awaitility</groupId>
+      <artifactId>awaitility</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+</project>

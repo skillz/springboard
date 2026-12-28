@@ -58,6 +58,7 @@
     <swagger-annotations.version>3.0.0</swagger-annotations.version>
     <jacoco.version>0.8.16</jacoco.version>
     <exec-maven-plugin.version>3.8.0</exec-maven-plugin.version>
+    <redisson.version>4.9.0</redisson.version>
   </properties>
 
   <dependencyManagement>
@@ -78,7 +79,18 @@
         <artifactId>springboard-jpa</artifactId>
         <version>${springboard.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.springboard</groupId>
+        <artifactId>springboard-redis</artifactId>
+        <version>${springboard.version}</version>
+      </dependency>
 
+      <!-- Plain Redisson, not its Spring Boot starter: services build their own client (D-032). -->
+      <dependency>
+        <groupId>org.redisson</groupId>
+        <artifactId>redisson</artifactId>
+        <version>${redisson.version}</version>
+      </dependency>
       <dependency>
         <groupId>org.mapstruct</groupId>
         <artifactId>mapstruct</artifactId>

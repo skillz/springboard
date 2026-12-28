@@ -23,8 +23,9 @@ JDK 25: `JAVA_HOME=$HOME/.sdkman/candidates/java/current`. Done = `./mvnw clean 
 | `core/` | `springboard-core` | Always on a service's classpath; no web server |
 | `web/` | `springboard-web` | Opt-in HTTP stack (Jetty) |
 | `jpa/` | `springboard-jpa` | Opt-in Postgres persistence (JPA, Flyway, reader routing) |
+| `redis/` | `springboard-redis` | Opt-in Redis (Redisson: cache, locks, pub/sub, streams, job queue); the service declares the client |
 
-Every module (`core`, `web`, `jpa`) parents on `springboard-build`, not on the root: the root depends on `core`, so inheriting from it would be a cycle. Full picture: `artifacts/architecture.md`.
+Every module (`core`, `web`, `jpa`, `redis`) parents on `springboard-build`, not on the root: the root depends on `core`, so inheriting from it would be a cycle. Full picture: `artifacts/architecture.md`.
 
 ## Start every session here
 
@@ -71,6 +72,7 @@ Everything else: read the matching page before working on the topic.
 | Exceptions + `ErrorCode`, envelope, `BaseDto`/`BaseMapper`, MDC, `Promise`, `DefaultObjectMapper`, `CurrencyUtil`, `MetricsClient`, logging, libraries to reach for | `artifacts/core.md` |
 | `RequestContext`, request filter, error mapping, projections, OpenAPI | `artifacts/web.md` |
 | `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA defaults | `artifacts/jpa.md` |
+| `RedissonClientBuilder`, `RedisClient`, `CacheKeyFormatter`, locks, pub/sub, streams, job queue | `artifacts/redis.md` |
 | Parent chain, properties, plugins, coverage, package rules, bean wiring | `artifacts/architecture.md` |
 | Why something is built this way | `artifacts/DECISIONS.md` |
 

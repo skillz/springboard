@@ -12,6 +12,7 @@ The reference lives in `artifacts/` so people and Claude read the same text. Rea
 | Error model, envelope, DTO/mapper, context headers + MDC, async, JSON, metrics, logging, core defaults, libraries to reach for | [artifacts/core.md](../../../artifacts/core.md) |
 | `RequestContext`, request filter and its order, error envelope, projections, OpenAPI, web defaults | [artifacts/web.md](../../../artifacts/web.md) |
 | `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA/Hikari defaults | [artifacts/jpa.md](../../../artifacts/jpa.md) |
+| `RedissonClientBuilder` defaults, `RedisClient`, `CacheKeyFormatter`, locks, pub/sub, streams, job queue | [artifacts/redis.md](../../../artifacts/redis.md) |
 | Modules, parent chain, properties, plugins, coverage, packages, bean wiring | [artifacts/architecture.md](../../../artifacts/architecture.md) |
 | Why something is the way it is | [artifacts/DECISIONS.md](../../../artifacts/DECISIONS.md) |
 
