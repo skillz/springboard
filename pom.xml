@@ -48,6 +48,7 @@
     <module>web</module>
     <module>jpa</module>
     <module>redis</module>
+    <module>http</module>
   </modules>
 
   <dependencies>

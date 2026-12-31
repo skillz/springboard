@@ -84,6 +84,11 @@
         <artifactId>springboard-redis</artifactId>
         <version>${springboard.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.springboard</groupId>
+        <artifactId>springboard-http</artifactId>
+        <version>${springboard.version}</version>
+      </dependency>
 
       <!-- Plain Redisson, not its Spring Boot starter: services build their own client (D-032). -->
       <dependency>

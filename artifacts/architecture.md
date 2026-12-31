@@ -11,7 +11,8 @@ springboard/
 ├── core/          com.springboard:springboard-core         jar            — always on a service's classpath
 ├── web/           com.springboard:springboard-web          jar            — opt-in HTTP stack
 ├── jpa/           com.springboard:springboard-jpa          jar            — opt-in Postgres persistence
-└── redis/         com.springboard:springboard-redis        jar            — opt-in Redis
+├── redis/         com.springboard:springboard-redis        jar            — opt-in Redis
+└── http/          com.springboard:springboard-http         jar            — opt-in outbound HTTP
 ```
 
 | Module | On the classpath | Contents |
@@ -20,8 +21,9 @@ springboard/
 | `springboard-web` | When the service declares it | Spring MVC on Jetty, springdoc/Swagger UI, `RequestContext` + request filter, error envelope, response projections. See [web.md](web.md). |
 | `springboard-jpa` | When the service declares it | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults. See [jpa.md](jpa.md). |
 | `springboard-redis` | When the service declares it | Redisson, `RedissonClientBuilder`, `RedisClient`, `CacheKeyFormatter`, `DistributedLockClient`, pub/sub, streams, job queue; active only when the service declares a `RedissonClient`. See [redis.md](redis.md). |
+| `springboard-http` | When the service declares it | `RestClient` on a Reactor Netty pool per provider: `ApiClientFactory`, `ApiClient`, `HttpEndpointConfig`, fail-fast timeouts, `CustomHeaders` propagation, 502/504 mapping, request and pool metrics; the service declares one `ApiClient` per provider. See [http.md](http.md). |
 
-Planned modules (not built yet): `springboard-mongo`, `springboard-kafka`, `springboard-http` (`WebClientBuilder`, `ApiClient`). Each follows the [new-module checklist](../.claude/skills/springboard-new-module/SKILL.md).
+Planned modules (not built yet): `springboard-mongo`, `springboard-kafka`, `springboard-grpc`. Each follows the [new-module checklist](../.claude/skills/springboard-new-module/SKILL.md).
 
 ## The parent chain
 
@@ -34,6 +36,7 @@ springboard-core ──parent──▶ springboard-build
 springboard-web  ──parent──▶ springboard-build
 springboard-jpa  ──parent──▶ springboard-build
 springboard-redis ──parent──▶ springboard-build
+springboard-http ──parent──▶ springboard-build
 ```
 
 - **Why the root can't hold code:** a POM used as `<parent>` must be `packaging=pom`, and a pom-packaged project never compiles its `src/`. The code lives in modules.
@@ -95,6 +98,7 @@ The one sanctioned nesting is a transport with genuinely separate capabilities: 
 | web | `web.SpringboardWebAutoConfiguration`, `web.openapi.SpringboardOpenApiAutoConfiguration` | `web.SpringboardWebDefaultsEnvironmentPostProcessor` |
 | jpa | `jpa.datasource.SpringboardReaderDataSourceAutoConfiguration`, `jpa.flyway.SpringboardFlywayAutoConfiguration` | `jpa.SpringboardJpaDefaultsEnvironmentPostProcessor` |
 | redis | `redis.SpringboardRedisAutoConfiguration`, `redis.queue.SpringboardQueueAutoConfiguration` (both need a service `RedissonClient` bean) | none: the builder and `springboard.redis.queue.*` carry the defaults |
+| http | `http.SpringboardHttpAutoConfiguration` (`ApiClientFactory`; the service builds its clients) | `http.SpringboardHttpDefaultsEnvironmentPostProcessor` |
 
 ## Stack choices
 
@@ -104,3 +108,4 @@ The one sanctioned nesting is a transport with genuinely separate capabilities: 
 | Logging | Log4j 2, async via LMAX Disruptor | Logback (excluded and banned) |
 | JSON | Jackson 3 (`tools.jackson.*`); annotations stay `com.fasterxml.jackson.annotation` | Jackson 2 |
 | Async | Virtual threads (`Promise`, `@Async` on Spring Boot's `applicationTaskExecutor`) | Fixed thread pools |
+| Outbound HTTP | `RestClient` (blocking, on virtual threads) over a Reactor Netty pool per provider | `WebClient` (measured equal, D-039), `RestTemplate` |

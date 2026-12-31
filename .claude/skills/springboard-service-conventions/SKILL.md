@@ -50,7 +50,7 @@ The class suffix declares the layer, and the package and suffix must agree (a cl
 | `*JpaRepository` / `*MongoRepository` / `*OpenSearchRepository` | Spring Data repository; the suffix names the store. Never a bare `*Repository`. |
 | `*Entity` / `*Dto` / `*Mapper` | Persistence type / API and internal type / MapStruct mapper |
 | `*Request` / `*Response` | Envelopes in `data/request` and `data/response` |
-| `*Client` | One per external provider under `client/<api>/`; a stateless caller. Not `*Notifier`, `*Sender`. |
+| `*Client` | One per external provider under `client/<api>/`; a stateless caller over that provider's `ApiClient` bean (springboard-http), always with URI templates. Not `*Notifier`, `*Sender`. |
 | `*Config` | `@Configuration` and `@ConfigurationProperties` classes; `*ClientConfig` builds a provider's client. Never `*Properties`. |
 
 ## Layering

@@ -32,8 +32,9 @@ That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step b
 | `springboard-web` | Version-less dependency | Spring MVC on Jetty, Swagger UI at `/docs`, `RequestContext`, standard error envelope, response projections — [artifacts/web.md](artifacts/web.md) |
 | `springboard-jpa` | Version-less dependency | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults — [artifacts/jpa.md](artifacts/jpa.md) |
 | `springboard-redis` | Version-less dependency | Redisson with a fail-fast client builder, `RedisClient` (buckets, keys, hashes, sorted sets, sets, counters, bitmaps, scripts, batches), `CacheKeyFormatter`, distributed locks, pub/sub, streams, job queue; the service declares its own `RedissonClient` — [artifacts/redis.md](artifacts/redis.md) |
+| `springboard-http` | Version-less dependency | `ApiClient`: `RestClient` on a Reactor Netty pool per provider with fail-fast timeouts, per-call timeout, response size cap, `CustomHeaders` propagation, 502/504 error mapping, TLS through SSL bundles, request and pool metrics; the service declares one client per provider — [artifacts/http.md](artifacts/http.md) |
 
-Planned: `springboard-mongo`, `springboard-kafka`, `springboard-http`.
+Planned: `springboard-mongo`, `springboard-kafka`, `springboard-grpc`.
 
 ## Develop
 
