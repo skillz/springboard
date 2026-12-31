@@ -1,6 +1,6 @@
 # Example: cashier-service
 
-A wallet feature written against `springboard-core`, `springboard-web`, `springboard-jpa` and `springboard-redis`, with imports: Postgres with a read replica, a Dao that keeps entities to itself, a bulk insert, a Redis cache, rate limit, lock and background job, and a test. Everything here was compiled and run against the local Docker stack (the `local` repository next to this one) and Testcontainers. Module details: [core.md](core.md), [web.md](web.md), [jpa.md](jpa.md), [redis.md](redis.md).
+A wallet feature written against `springboard-core`, `springboard-web`, `springboard-jpa`, `springboard-redis` and `springboard-http`, with imports: Postgres with a read replica, a Dao that keeps entities to itself, a bulk insert, a Redis cache, rate limit, lock and background job, a call to a payments provider, and a test. Everything here was compiled and run against the local Docker stack (the `local` repository next to this one) and Testcontainers. Module details: [core.md](core.md), [web.md](web.md), [jpa.md](jpa.md), [redis.md](redis.md), [http.md](http.md).
 
 ## Dependencies and configuration
 
@@ -17,6 +17,10 @@ A wallet feature written against `springboard-core`, `springboard-web`, `springb
   <dependency>
     <groupId>com.springboard</groupId>
     <artifactId>springboard-redis</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>com.springboard</groupId>
+    <artifactId>springboard-http</artifactId>
   </dependency>
 </dependencies>
 ```
@@ -45,6 +49,12 @@ cache:                                  # cache, rate limit, locks
 queue:                                  # deposit receipts; its own server in production, the same one locally
   uri: ${QUEUE_REDIS_URI:redis://localhost:6379}
   connection-pool-size: ${QUEUE_REDIS_CONNECTION_POOL_SIZE:16}
+# One block per upstream provider, bound to HttpEndpointConfig. Only base-url is required; anything left
+# out keeps ApiClientBuilder's default (1 s connect, 5 s response, 50 connections, 2 s pool wait).
+clients:
+  payments:
+    base-url: ${PAYMENTS_URL:http://localhost:8081}
+    response-timeout: 2s
 ```
 
 Leave out `springboard.datasource.reader` and every query goes to the primary, as in an environment with no replica. `url: ${DB_READER_URL:}` keeps one config for both: a blank reader URL leaves routing off. On AWS Aurora, the writer URL is the cluster endpoint and the reader URL is the `cluster-ro` endpoint; [jpa.md](jpa.md#aws-aurora-and-rds) has the details.
@@ -63,7 +73,8 @@ public enum CashierErrorCode implements ErrorCode {
     WALLET_NOT_FOUND("wallet not found: userId=%d currency=%s", "We couldn't find that wallet."),
     CURRENCY_MISMATCH("currency mismatch: wallet=%s request=%s", "That currency isn't supported for this wallet."),
     BALANCE_LOW("insufficient balance: available=%d required=%d", "You don't have enough balance."),
-    DEPOSIT_RATE_LIMITED("too many deposits: userId=%d count=%d", "You're depositing too fast. Please wait a minute and try again.");
+    DEPOSIT_RATE_LIMITED("too many deposits: userId=%d count=%d", "You're depositing too fast. Please wait a minute and try again."),
+    CARD_DECLINED("card declined by the payments provider: %s", "Your card was declined. Please try another one.");
 
     private final String debugTemplate;
     private final String userMessage;
@@ -661,6 +672,114 @@ public class DepositReceiptWorker {
 
 Every pod that starts the worker takes jobs from the same queue, and each job runs once. A job whose worker dies mid-run is picked up again after the stall check (`springboard.redis.queue.stall-interval`, 5 s). Delayed jobs are promoted by every instance with `springboard.redis.queue.activate-delayed-jobs` on (the default), and a succeeded job is deleted from Redis (`remove-on-success`, also on by default). The four workers hold four of the queue client's pooled connections while they wait; startup warns when a client's workers leave less than a quarter of its pool free.
 
+## Outbound HTTP: the payments provider
+
+`springboard-http` auto-configures `ApiClientFactory`. The service declares one `ApiClient` per provider, from the `clients.payments` block above, in its `*ClientConfig`. Only the provider's `*Client` uses it. The `X-Req-Id`, `X-User-Id` and other context headers of the request being served travel with every call. A slow or failing provider surfaces as a 504 or 502 in the standard envelope, while a declined card, which is a real answer, is mapped to the service's own exception ([http.md](http.md)).
+
+```java
+package com.example.cashier.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.springboard.http.ApiClient;
+import com.springboard.http.ApiClientFactory;
+import com.springboard.http.HttpEndpointConfig;
+
+@Configuration
+public class PaymentsClientConfig {
+
+    @Bean
+    @ConfigurationProperties("clients.payments")
+    public HttpEndpointConfig paymentsEndpoint() {
+        return new HttpEndpointConfig();
+    }
+
+    // "payments" names the pool and the client.name tag on http.client.requests.
+    @Bean
+    public ApiClient paymentsApiClient(ApiClientFactory apiClients, HttpEndpointConfig paymentsEndpoint) {
+        return apiClients.create("payments", paymentsEndpoint);
+    }
+}
+```
+
+```java
+package com.example.cashier.client.payments.dto;
+
+import java.math.BigDecimal;
+
+public record ChargeRequest(long userId, BigDecimal amount, String currency, String cardToken) {
+}
+```
+
+```java
+package com.example.cashier.client.payments.dto;
+
+public record ChargeResponse(String chargeId, String status) {
+}
+```
+
+```java
+package com.example.cashier.exception;
+
+import com.springboard.exception.SpringboardException;
+
+public class CardDeclinedException extends SpringboardException {
+    public CardDeclinedException(String reason) {
+        super(402, CashierErrorCode.CARD_DECLINED, reason);
+    }
+}
+```
+
+```java
+package com.example.cashier.client.payments;
+
+import java.time.Duration;
+
+import org.springframework.stereotype.Component;
+
+import com.example.cashier.client.payments.dto.ChargeRequest;
+import com.example.cashier.client.payments.dto.ChargeResponse;
+import com.example.cashier.exception.CardDeclinedException;
+import com.springboard.http.ApiClient;
+
+import lombok.RequiredArgsConstructor;
+
+@Component
+@RequiredArgsConstructor
+public class PaymentsClient {
+
+    private final ApiClient paymentsApiClient;
+
+    // A 402 is the provider's answer, not an outage: the card was declined. Any other failure is a 502/504.
+    // No headers to set: X-Req-Id, X-User-Id and the inbound X-Idempotency-Key travel from MDC.
+    public ChargeResponse charge(ChargeRequest request) {
+        return paymentsApiClient.post("/charges")
+                .body(request)
+                .errorMapper((status, body) -> status.value() == 402 ? new CardDeclinedException(body) : null)
+                .retrieve(ChargeResponse.class);
+    }
+
+    // Always a template plus variables: "/charges/{id}" is the uri tag, never one series per charge.
+    public ChargeResponse getCharge(String chargeId) {
+        return paymentsApiClient.get("/charges/{id}", chargeId)
+                .timeout(Duration.ofMillis(500))
+                .retrieve(ChargeResponse.class);
+    }
+
+    // Called in the same inbound request as charge, so it can't reuse the inbound key: the provider
+    // would take the refund for a retry of the charge. The caller passes a key of its own.
+    public void refund(String chargeId, String idempotencyKey) {
+        paymentsApiClient.post("/charges/{id}/refunds", chargeId)
+                .header("X-Idempotency-Key", idempotencyKey)
+                .send();
+    }
+}
+```
+
+A service or Dao calls `PaymentsClient`; the client never calls back into them. `charge` sets no headers: the deposit's `X-Idempotency-Key` reaches the provider from MDC, so a client retrying the deposit retries the charge with the same key and the provider answers it once. `refund` sets its own key, which replaces the MDC value for that call only; [http.md](http.md#setting-a-context-header-yourself) lists when that's needed. Calls to the provider show up as `http_client_requests_seconds{client_name="payments",uri="/charges/{id}",...}`, and its pool as `reactor_netty_connection_provider_*{name="payments"}`.
+
 ## Scheduled job
 
 ```java
@@ -1021,6 +1140,7 @@ Failures, e.g. a deposit to a wallet that doesn't exist, or no `X-User-Id`:
 | `RedissonClientBuilder`, `RedisEndpointConfig`, `RedisClient`, `CacheKeyFormatter` (springboard-redis) | `com.springboard.redis.cache.*` |
 | `DistributedLockClient`, `LockAcquireException` (springboard-redis) | `com.springboard.redis.lock.*` |
 | `QueueFactory`, `Queue`, `Job` (springboard-redis) | `com.springboard.redis.queue.*` |
+| `ApiClientFactory`, `ApiClient`, `HttpEndpointConfig`, `ApiClientException`, `ApiTimeoutException` (springboard-http) | `com.springboard.http.*` |
 | `RedissonClient` | `org.redisson.api.RedissonClient` |
 | `JpaRepository`, `Limit`, `ScrollPosition`, `Window` | `org.springframework.data.jpa.repository.*`, `org.springframework.data.domain.*` |
 | `@Transactional`, `TransactionTemplate` | `org.springframework.transaction.annotation.Transactional`, `org.springframework.transaction.support.TransactionTemplate` |

@@ -39,7 +39,7 @@ Applies to springboard and to every service built on it. Use it when writing new
 - **Pagination is mandatory** on list endpoints (`o`/`l` in, `t` out).
 - **Bulk beats per-row loops**: `saveAll(list)` over a loop of `save`; batched Redis commands over single ones.
 - **Async logging** is configured; never `System.out.println`.
-- **Pools and outbound backpressure** (HikariCP, Redisson, WebClient connection providers: max connections, acquire timeouts) are configured per environment in `application.yaml`, never hard-coded.
+- **Pools and outbound backpressure** (HikariCP, Redisson, each `ApiClient`'s Reactor Netty pool: max connections, acquire timeouts) are configured per environment in `application.yaml`, never hard-coded.
 - **Metric tags are bounded** (currency, outcome, provider). Never user ids or request ids.
 
 Apply these as the matching springboard modules land:

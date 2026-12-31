@@ -100,7 +100,7 @@ public interface WalletMapper extends BaseMapper<WalletDto, WalletEntity> { }
 | `DEVICE` | `X-Platform`, `X-App-Version`, `X-Build-Number`, `X-OS-Version`, `X-Device-Model`, `X-Device-Id` |
 | `LOCATION` | `X-Country-Code`, `X-Country`, `X-Region`, `X-City`, `X-Location` |
 
-Inbound, springboard-web reads every entry. Outbound propagation (HTTP client, Kafka) will iterate the same enum, so a new entry flows end to end.
+Inbound, springboard-web reads every entry. Outbound, springboard-http's `ApiClient` sends every entry found in MDC ([http.md](http.md#context-headers)); Kafka will iterate the same enum, so a new entry flows end to end.
 
 - `MDCContext.wrap(Runnable | Callable)` snapshots the caller's MDC **at wrap time** and restores it on the running thread, then clears it. A wrapped `Runnable` logs and swallows its exception (nothing awaits it); a `Callable` propagates it.
 - `MdcTaskDecorator` (a bean) carries the submitting thread's MDC onto Spring Boot's `applicationTaskExecutor`: `@Async`, Spring MVC async requests, and anything submitted to it. Boot composes it with any `TaskDecorator` beans a service adds.

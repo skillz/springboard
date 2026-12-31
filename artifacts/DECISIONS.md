@@ -334,3 +334,101 @@ Why springboard is built the way it is. Each entry records the decision, the alt
   - **Locks:** a release failure after success throws only to invite a retry of work already done, while the lease expires on its own. (c) would cost a round trip per interrupt and still guess when the attempt is still in flight.
   - **(a):** a validation would break existing configs, and closing would still drop a late pop. Requeueing keeps the job one script away from another worker.
   - **(b):** an `XAUTOCLAIM` page resets every claimed entry's idle time at once. A page bigger than what can be handled in `reclaimIdle` is claimed again by another pod and run twice. `batchSize` is already what `close()` budgets for.
+
+## D-039 · 2026-12-28 · springboard-http: blocking `RestClient` over a Reactor Netty pool per provider
+**Status:** Accepted
+
+- **Decision:** `springboard-http` builds each `ApiClient` on Spring's `RestClient` with a `ReactorClientHttpRequestFactory`. Every client has its own Reactor Netty `ConnectionProvider`, so pool limits, timeouts and the base URL belong to one provider. Other choices:
+  - **No client of its own:** springboard creates no client. It auto-configures `ApiClientFactory`, and the service declares one `ApiClient` bean per provider from a yaml block bound to `HttpEndpointConfig`, as `RedisEndpointConfig` does (D-034).
+  - **Builder:** the factory starts every client from Spring Boot's `RestClient.Builder` prototype, so the application's message converters, `ObservationRegistry` and `RestClientCustomizer`s apply.
+  - **TLS:** handled by Spring Boot's `ReactorHttpClientBuilder` from an SSL bundle named in the block.
+- **Alternatives:**
+  - (a) `WebClient` with `callSync()` (`block()`) and `callAsync()` returning `Mono`, as in the previous framework.
+  - (b) `RestClient` on the JDK `HttpClient`, which has no pool limit or acquire timeout.
+  - (c) springboard creates clients from its own `springboard.http.*` properties.
+  - (d) The service passes an `ObservationRegistry` into a static builder, as in the previous framework.
+- **Rationale:**
+  - **The measurement:** each client ran in its own JVM (512 MB heap, 8 s warm-up, 15 s measured, 3 runs) against a Reactor Netty stub with a 1 KB JSON body, on the same pool settings for every option.
+    - With a 20 ms upstream and 256 callers on 256 connections: `RestClient` 11,300 req/s at p99 27.9 ms, `WebClient` + `block()` 11,357 at p99 28.2 ms, `WebClient` async 11,445 at p99 27.7 ms.
+    - With 2,000 callers queued on 100 connections: 4,369, 4,348 and 4,345 req/s, p99 within 2%, live heap 27.0, 27.7 and 22.7 MB.
+    - With no upstream latency and 64 callers: 135k, 134k and 145k req/s. Only there did async lead: about 7%, and p99 3.5 ms against 5.4 ms.
+    - `RestClient` allocated 40 KB per call against 25 KB for both `WebClient` styles, about 1.6× the young GCs, with GC time under 1% in every run.
+  - **(a):** performance doesn't separate the two at outbound rates a service reaches. `RestClient` fits virtual threads (D-022). Interceptors run on the calling thread, so MDC and `CustomHeaders` are there without Reactor context propagation, which the async path needed. Exceptions and stack traces are plain, and spring-webflux stays off the classpath. A service fans out with `Promise.runAsync`.
+  - **(b):** without a per-provider connection cap and acquire timeout, one slow upstream holds unbounded sockets and requests.
+  - **(c):** which upstreams a service calls is its own configuration, and bean names already tell clients apart.
+  - **(d):** starting from Boot's builder needs no argument a service could forget, and picks up Boot's converters and customizers.
+
+## D-040 · 2026-12-28 · springboard-http: fail-fast defaults, 502/504 mapping, no redirects, a response cap
+**Status:** Accepted
+
+- **Decision:**
+  - **Defaults:** connect 1 s; response 5 s; 50 connections; wait for a connection 2 s; at most twice the pool waiting; idle connections closed after 30 s; connections renewed after 5 min; bodies capped at 10 MB. Every value can be changed per client.
+  - **Per-call timeout:** `ApiRequest.timeout(Duration)` replaces the response timeout for one call. A `ScopedValue` carries it to the request factory, which uses a copy of the client's `HttpClient` on the same pool.
+  - **Failures:** a status that isn't 2xx is a 502 `ApiClientException` with the upstream status, unless the call's `ApiErrorMapper` returns an exception. A connect, pool-acquire or response timeout is a 504 `ApiTimeoutException`. Anything else without a response is a 502: refused connection, TLS failure, full pending queue, oversized or unparseable body. Messages name the client, method and URI template, never the expanded URL, and cut an error body at 512 characters.
+  - **Redirects** are not followed.
+  - **Headers:** `CustomHeaders` travel from MDC through a request interceptor, and the caller's value wins.
+  - **Logging:** calls are logged at DEBUG only, with credential headers redacted and no bodies.
+- **Alternatives:**
+  - (a) The previous framework's values: 5 s connect, 90 s pool wait, unbounded wait queue, 90 s idle, 120 s lifetime, no body cap.
+  - (b) A single 502 for every failure, as before.
+  - (c) Pass an upstream 4xx through with its status.
+  - (d) Follow redirects, Spring's default.
+  - (e) Propagate headers with a `ClientHttpRequestInitializer`.
+  - (f) Log each call at INFO and each unmapped failure at ERROR.
+- **Rationale:**
+  - **(a):** under virtual threads a stuck upstream doesn't exhaust a pool. It piles up requests in memory, each holding a Jetty slot (D-022, D-028). A 90 s wait behind an unbounded queue held every caller for minutes. The 30 s idle limit sits under a load balancer's 60 s, so a pooled connection isn't reset in use; the 5 min lifetime picks up DNS changes.
+  - **The cap:** RestClient reads a body of any size into memory, so one upstream could fill the heap.
+  - **(b):** a 504 tells a dashboard and the caller that the upstream was slow, not broken.
+  - **(c):** an upstream's 401 or 404 would reach this service's caller as if it were its own. An `ApiErrorMapper` makes that choice explicit where the status and body are both in hand.
+  - **(d):** an API client points at a known base URL, and a redirect followed silently can take credentials to another host.
+  - **(e):** RestClient runs initializers before it adds the caller's headers, so both values would be sent.
+  - **(f):** INFO per call is volume at scale, and the metrics already count calls. An ERROR per failure duplicated the line springboard-web writes for the 5xx and flooded logs during an outage.
+
+## D-041 · 2026-12-28 · springboard-http: requests tagged by client and URI template, pool metrics on by default
+**Status:** Accepted
+
+- **Decision:**
+  - **Request metrics:** `http.client.requests` takes `client.name` from the client's name rather than the upstream host. `uri` is the template the call was made with. Calls take a template and variables (`get("/wallets/{id}", id)`). `management.metrics.distribution.percentiles-histogram.http.client.requests` defaults to `true`.
+  - **Pool metrics:** every pool publishes Reactor Netty's metrics (active, idle, pending, max, acquire time), tagged with the client's name.
+- **Alternatives:**
+  - (a) Pin `uri` to `none`, as in the previous framework, which passed finished paths.
+  - (b) Keep Spring's `client.name`, the upstream host.
+  - (c) Reactor Netty's own HTTP client metrics.
+  - (d) Leave pool metrics off.
+- **Rationale:**
+  - **(a):** with templates the tag stays bounded and says which endpoint is slow. Spring Boot's `max-uri-tags` filter (100) still stops a caller who concatenates ids.
+  - **(b):** two providers behind one gateway host would share a series.
+  - **(c):** they duplicate `http.client.requests` under other names.
+  - **(d):** a pool's pending count is the early warning before 504s. The pool's meters reach the service's registry through Micrometer's global registry, which Spring Boot joins by default.
+
+## D-042 · 2026-12-30 · springboard-http: failures mid-body, how a response is closed, write timeout, header checks, buffered request bodies
+**Status:** Accepted (amends D-040)
+
+A review with probes against a raw-socket upstream found nine problems, and a second review four more. Each is fixed, and each has a test that failed before the fix.
+
+- **Decision:**
+  - **Failures mid-body:** a body that stalls is a 504; one cut off halfway is a 502. Spring's Reactor Netty stream throws these unchecked, so they escaped as raw Netty and Reactor exceptions (a 500). The bounded stream now rethrows them as `IOException`. A `Content-Type` that doesn't parse is a 502, and on an error response the body is decoded as UTF-8 and still reaches the `ApiErrorMapper`.
+  - **Closing a response:**
+    - If at most 8 KB of body is left, it is read out and the connection is reused. Anything longer is cut, which drops the connection.
+    - After a failed read, or an error body past its limit, the body is cut at once.
+    - A 2xx response whose `Content-Length` is over the cap is cut without reading.
+    - `send()` reads the body through the cap, so its connection is reused.
+  - **Error bodies** are read up to 64 KB (or `maxResponseSize` if smaller), and an error over the cap keeps its upstream status. The cap's `Content-Length` check applies only to a 2xx that isn't a `HEAD`.
+  - **Write timeout:** each write of the request must finish within the call's response timeout (the client's, or the one `.timeout(...)` set), enforced by a Netty `WriteTimeoutHandler` added per request. A longer per-call timeout for a large upload therefore covers sending it.
+  - **TLS handshake timeout** is a 504 like every other timeout. Its limit stays Reactor Netty's 10 s.
+  - **Header checks:** a header name or value that Netty would refuse (a line break, a control character) is checked before the request is built. Set by the caller, it throws `IllegalArgumentException` at `.header(...)`, a 500 for the caller's own bug; Netty would have refused it while sending, which read as a 502 against the provider. From MDC, the header isn't sent and a warning is logged, so a bad context value can't fail the call.
+  - **Per-call timeout:** `ApiRequest` binds the per-call timeout on every call, to `null` when none is set. A call made inside another (from an `ApiErrorMapper`, a converter or a child task) therefore never inherits it. One per-call request factory is cached per distinct timeout, up to 16; past that, a timeout computed per call gets a fresh one.
+  - **Request bodies stay buffered:** the body is serialized in full before it is sent. Spring does this because the client has interceptors (MDC headers, the response cap).
+- **Alternatives:**
+  - (a) Keep Spring's close, which reads the body to the end.
+  - (b) Always cut the body on close.
+  - (c) Stream request bodies: move the two interceptors into the request factory, so nothing buffers.
+  - (d) A write timeout of its own, as a new setting.
+  - (e) Key the per-call timeout by client.
+- **Rationale:**
+  - **(a):** measured, a 4 KB cap still took 20 s against a declared 1 GB body or an endless chunked one. The response timeout is a gap between reads, so a trickling upstream held the caller and the connection with no end.
+  - **(b):** Jackson 3 reads a JSON body to its end (`FAIL_ON_TRAILING_TOKENS`), and `send()` and error bodies read through too, so the common paths already leave nothing unread. A converter that stops early (one reading a stream or a resource) would leave a remainder; cutting it would drop a pooled connection on every such call. The 8 KB read-out keeps pooling for those, and the cut bounds the rest.
+  - **(c):** measured with a 1 KB JSON body and 64 callers: streaming gave 71k calls/s at p99 10.9 ms and 84 µs CPU per call; buffering gave 87k calls/s at p99 2.2 ms and 56 µs. A streamed body goes out with `Transfer-Encoding: chunked` and no `Content-Length`, which some upstreams and proxies refuse. The cost of buffering is heap during large uploads, two to three times the body. A service that uploads large files can get a streaming option when one needs it.
+  - **(d):** a write that can't finish in the time the upstream has to answer is already failing, and there is one less setting to tune.
+  - **(e):** rebinding on every call fixes nesting for every client at once, with no per-client state.
+  - **The cache:** copying the HTTP client per call cost about 13% throughput with no upstream latency (110k against 129k calls/s). Most callers pass a constant, so 16 entries cover them, and a computed timeout can't grow the map.
