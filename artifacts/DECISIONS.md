@@ -432,3 +432,161 @@ A review with probes against a raw-socket upstream found nine problems, and a se
   - **(d):** a write that can't finish in the time the upstream has to answer is already failing, and there is one less setting to tune.
   - **(e):** rebinding on every call fixes nesting for every client at once, with no per-client state.
   - **The cache:** copying the HTTP client per call cost about 13% throughput with no upstream latency (110k against 129k calls/s). Most callers pass a constant, so 16 entries cover them, and a computed timeout can't grow the map.
+
+## D-043 · 2026-12-31 · springboard-kafka: Boot's auto-configuration plus springboard hooks, the previous framework's builders, one shared producer
+**Status:** Accepted
+
+- **Decision:**
+  - **Wiring:** Boot's `KafkaAutoConfiguration` owns the connection, `spring.kafka.*`, the client metrics and the listener container configurer. springboard adds beans next to it: `KafkaProducerRegistry`, `KafkaListenerFactories`, the error handler, the MDC record interceptor and a producer-factory customizer that adds the MDC producer interceptor to Boot's own factory.
+  - **Producer API, as in the previous framework:** a `KafkaProducerBuilder` per topic registered with `KafkaProducerRegistry.register(...)`, which returns a `KafkaTemplate` with that topic as its default; `KafkaMessage<T>` (`data`, `requestId`, `userId`) as the envelope. Builders start from what Boot binds, and a builder setting wins for one topic.
+  - **One producer per distinct config:** templates whose settings match share one `DefaultKafkaProducerFactory`, so ten topics with default settings use one Kafka producer, its buffer and its I/O thread.
+  - **Idempotent producer, no transactions:** `acks=all` with `enable.idempotence=true`; a builder can set other acks only with `idempotence(false)`.
+  - **Serialization, as in the previous framework:** String keys; JSON values through `DefaultObjectMapper`, with `__TypeId__` headers; the consumer trusts the payload class's package unless told otherwise. Both deserializers are wrapped in `ErrorHandlingDeserializer`, so a record that doesn't decode goes to the dead-letter topic instead of stopping the partition.
+  - **Context headers:** every `CustomHeaders` entry in MDC is written to the record, unless the caller set it; the consumer reads them back into MDC for the listener and restores the previous MDC after it. A consumer whose record has no usable `X-Req-Id` mints one. A value over 256 characters or with a control character is skipped with a WARN, both ways.
+- **Alternatives:**
+  - (a) springboard's own auto-configuration, replacing Boot's.
+  - (b) Boot's single `KafkaTemplate` and no builders.
+  - (c) A producer per topic, as in the previous framework.
+  - (d) Transactions for exactly-once.
+  - (e) Avro with a schema registry.
+- **Rationale:**
+  - **(a):** Boot already binds SSL bundles, SASL and client metrics; copying it would drift with every Boot release.
+  - **(b):** services on the previous framework configure producers per topic; keeping the API keeps their code and lets one hot topic tune linger or batching without touching the rest.
+  - **(c):** each producer holds its own 64 MB buffer and sender thread; sharing removes that cost with no change to the API.
+  - **(d):** transactions add a coordinator round trip per send and need read-committed consumers everywhere; idempotence already removes duplicates from producer retries. Events tied to a DB write wait for the outbox (roadmap 2.4.1).
+  - **(e):** no service needs it yet, and the type header keeps JSON consumers decoding the right class.
+
+## D-044 · 2026-12-31 · springboard-kafka: bounded retries in place, then a dead-letter topic
+**Status:** Accepted
+
+- **Decision:**
+  - A listener that throws gets 4 deliveries in all, with waits of 1 s, 2 s and 4 s (`springboard.kafka.consumer.retry.*`), then the record is published to `<topic>-dlt`, same partition, with Spring Kafka's exception headers.
+  - Not retried: a record that doesn't decode, a `jakarta.validation.ValidationException`, and a `SpringboardException` whose status is 4xx anywhere in the cause chain. They go to the dead-letter topic on the first failure.
+  - If the dead-letter publish fails, the record is not committed and is delivered again. Nothing is dropped.
+  - The error handler and the record interceptor are beans (`@ConditionalOnMissingBean`), so Boot's configurer puts them on every listener factory, including Boot's default one.
+  - Counters `springboard.kafka.retry.attempts` (topic, attempt, exception) and `springboard.kafka.dlt.records` (topic, exception), tagged with the listener's real exception.
+  - Fixed from the previous framework: its "max attempts 4" gave 5 deliveries (Spring's `ExponentialBackOff` counts retries, not deliveries); its counters tagged `ListenerExecutionFailedException` instead of the cause; its dead-letter counter counted twice per record; and its per-topic templates had no send timers, because they never got the application context.
+  - Dropped from the previous framework: `IllegalArgumentException` as not retryable. It is too broad: a library can throw it for a transient state.
+- **Alternatives:**
+  - (a) Retry topics (non-blocking retries).
+  - (b) Infinite retries, as Spring Kafka's default with no recoverer.
+  - (c) Log and skip after the last attempt.
+- **Rationale:**
+  - **(a):** they lose order per key, and each topic needs several more topics provisioned. Blocking retries hold the partition for at most 7 s.
+  - **(b):** one poison record stops its partition until someone deploys a fix.
+  - **(c):** a skipped record is lost; a dead-letter record can be inspected and replayed.
+  - **Partition count:** a dead-letter topic must have at least as many partitions as its source, or the publish fails and the record is redelivered forever. Services provision it with the same count.
+
+## D-045 · 2026-12-31 · springboard-kafka: the container commits, listeners run on virtual threads, batch listeners supported
+**Status:** Accepted
+
+- **Decision:**
+  - The container commits a record's offset once the listener returns (Boot's default `BATCH` ack mode, auto-commit off). A listener never takes an `Acknowledgment`.
+  - Consumers run on virtual threads, through Boot's configurer when `spring.threads.virtual.enabled` is on.
+  - `KafkaConsumerBuilder.batchListener(true)` builds a batch factory. A listener throws `BatchListenerFailedException` with the failing index to commit the records before it and retry from that one; any other exception retries the whole batch and then dead-letters its records one by one.
+- **Alternatives:**
+  - (a) Manual acks, as first asked for, so a failed DB insert is retried.
+- **Rationale:**
+  - **(a):** a throw is retried in either mode; manual acks only add a way to forget the ack, which stalls the partition after a rebalance. The owner chose container commits on that basis.
+
+## D-046 · 2026-12-31 · springboard-kafka: fail-fast send defaults and timer histograms
+**Status:** Accepted
+
+- **Decision:**
+  - springboard seeds `spring.kafka.*` at the lowest precedence with the previous framework's values (`acks=all`, idempotence, `linger.ms=10`, 32 KB batches, 64 MB buffer, lz4; consumers from `earliest`, 10 records a poll, 50 ms fetch wait), plus a send that fails fast: `max.block.ms=5000`, `request.timeout.ms=10000`, `delivery.timeout.ms=30000`.
+  - `management.metrics.distribution.percentiles-histogram` is `true` for `spring.kafka.template` and `spring.kafka.listener`.
+- **Alternatives:**
+  - (a) Kafka's defaults: a send blocks up to 60 s for metadata and retries for 120 s.
+  - (b) No histograms, Spring Kafka's default.
+- **Rationale:**
+  - **(a):** under virtual threads a broker outage doesn't exhaust a pool; it piles up blocked request threads and buffered records (as for HTTP, D-040). Failing in 5 s returns an error the caller can act on.
+  - **(b):** without buckets, send and handling latency can't be aggregated across pods into percentiles, the same reason as for `http.client.requests` (D-041).
+
+## D-047 · 2026-12-31 · Service layout for Kafka: `*Consumer`, `*Producer`, `*Message`
+**Status:** Accepted
+
+- **Decision:** a service puts listeners in `domain/<feature>/consumer/*Consumer`, senders in `domain/<feature>/producer/*Producer`, payloads in `data/message/*Message` and the templates and listener factories in `config/KafkaConfig`. A consumer is an entry point like a controller; a producer is a leaf like a client.
+- **Alternatives:**
+  - (a) Send from the service through the template directly.
+  - (b) Payloads in `domain/<feature>/model/`.
+- **Rationale:**
+  - **(a):** a producer class keeps the key choice and the message shape in one place, and services mock one method in tests.
+  - **(b):** payloads are this service's wire types, like the request and response envelopes in `data/`.
+
+## D-048 · 2026-12-31 · springboard-kafka: review fixes to retries, dead letters, batch listeners and defaults
+**Status:** Accepted. Supersedes the parts of D-043, D-044, D-045 and D-046 named below.
+
+- **Decision:**
+  - **Every `SpringboardException` is retried**, whatever its status (supersedes D-044's 4xx rule). Only a record that doesn't decode and a `jakarta.validation.ValidationException` skip the retries.
+  - **A dead-letter record carries the bytes the record arrived with.** The value deserializer keeps them in an internal header, and the recoverer publishes them unchanged and drops the header. The type header and every other header are kept, as before.
+  - **A batch listener never sees a record that can't be read** (extends D-045). springboard wraps every `@KafkaListener` batch listener built by `KafkaListenerFactories`. The listener gets only the records before the first unreadable one. If it returns, they are committed, the unreadable record goes to the dead-letter topic, and the rest come in the next poll. If it throws anything but `BatchListenerFailedException`, the failure is pinned on the first record, which is retried and dead-lettered as a record listener's would be.
+  - **One serializer setup for every producer, the dead-letter one included** (supersedes D-043's String keys): a type-delegating serializer writes `byte[]`, `String`, `Long`, `Integer`, `Short`, `Double`, `Float`, `UUID`, `Bytes` and `ByteBuffer` as Kafka does and anything else as JSON. The dead-letter template shares the default-settings producer instead of having its own.
+  - **Defaults** (supersedes D-046's): 100 records a poll; Kafka's own 32 MB buffer, no compression and 500 ms fetch wait.
+  - **Producer settings are checked at startup** with Kafka's own `ProducerConfig` validation, for Boot's factory and every registry factory, so a yaml `acks=1` with idempotence on fails startup instead of the first send.
+  - **A registered template's timer is named after its topic**, also when the service exposes it as a `@Bean`, and has one timer.
+  - **`spring.json.*` consumer properties work**: the value deserializer is configured through properties, never setters, so Spring Kafka no longer refuses to start when they are present.
+  - **Correction to D-044's rationale:** a dead-letter topic with fewer partitions than its source does not cause endless redelivery. Spring Kafka publishes to a partition Kafka chooses and logs a warning. Services still provision the same count.
+- **Alternatives:**
+  - (a) Keep 4xx skipping the retries.
+  - (b) Re-serialize the decoded value for the dead-letter record, as Spring Kafka does.
+  - (c) Throw from the batch's list when the listener reaches the unreadable record, or filter it out in a batch interceptor.
+  - (d) Keep the previous framework's 10 records, 50 ms fetch wait, 64 MB buffer and lz4.
+- **Rationale:**
+  - **(a):** a status describes the HTTP answer, not whether a retry can work. A 409 from a busy lock or a 404 for a row not yet written succeeds a second later, and dead-lettering them loses work an operator then replays by hand. A record that is truly wrong costs three extra deliveries, about 7 s.
+  - **(b):** decoding drops fields the consumer's class doesn't have and normalizes the rest, so the dead-letter copy is not what was sent and can't be replayed faithfully.
+  - **(c):** a listener that saves the whole list at once (`saveAll`) would never reach the throw, and the container would commit records that were never written. A batch interceptor's filtering is unsafe for the same reason: the container commits the original poll. Calling the listener with the readable records before the bad one has neither problem.
+  - **(d):** the container commits once per poll, so 10 records a poll capped a consumer at about 1,700 records/s on a local broker, against about 15,000 at 100. lz4 allocates a 64 KB buffer per batch with little gain on small JSON records, a 50 ms fetch wait multiplies idle fetch requests by ten, and a 64 MB buffer is kept for the process's life once used. Services that want them set them per topic or in yaml.
+
+## D-049 · 2026-12-31 · springboard-kafka: one scheduler for consumer checks and client-metrics refreshes
+**Status:** Accepted
+
+- **Decision:**
+  - springboard owns one `SimpleAsyncTaskScheduler` with virtual threads, its timer included. Every listener container factory bean (Boot's default one included) checks its consumers on it, unless the factory already has a scheduler of its own. Every client factory Boot's customizers reach has Boot's Micrometer client-metrics listener swapped for one that refreshes on it.
+  - The scheduler is held by a springboard bean, not exposed as a `TaskScheduler` bean, and is closed when that bean is destroyed.
+- **Alternatives:**
+  - (a) Leave Spring Kafka's and Micrometer's defaults: a `ThreadPoolTaskScheduler` per consumer and a refresh thread per client.
+  - (b) Expose the scheduler as a `TaskScheduler` bean.
+  - (c) A `ThreadPoolTaskScheduler` with one platform thread.
+- **Rationale:**
+  - **(a):** each consumer cost three platform threads, two of them asleep for all but microseconds a minute. The load test on the local broker went from 55 platform threads to 36 with 9 consumers and one producer, with no change in throughput. A service with 30 consumers saves about 60.
+  - **(b):** a `TaskScheduler` bean replaces Boot's own scheduler for `@Scheduled`, and as a bean it shuts down on the context-closed event, before the web server and the listener containers stop, so a producer first created during a graceful shutdown would fail.
+  - **(c):** one thread would run the jobs one after another, so a slow non-responsive-consumer event listener would delay every other job; with virtual threads each run is separate and the scheduler holds no platform thread.
+  - **Ordering:** the swap runs as a client-factory customizer after Boot's metrics customizers, which Boot registers first; unordered customizers keep that order. Tests check that each factory ends with exactly one metrics listener.
+
+## D-050 · 2026-12-31 · springboard-kafka: second review fixes to batch failures, the raw-value header, failure metrics, MDC cost and throughput defaults
+**Status:** Accepted. Supersedes D-048's 100 records a poll and corrects its rationale and its batch-listener wording.
+
+- **Decision:**
+  - **A batch listener's own `BatchListenerFailedException` stands when it arrives wrapped.** Spring's adapter wraps whatever a `@KafkaListener` method throws, so the unreadable-record wrapper looks for that exception anywhere in the cause chain before pinning a failure on the first record. Before, a poll holding an unreadable record had the listener's named failure re-pinned on the first record, which redelivered records that had succeeded and dead-lettered them.
+  - **springboard's producers drop the raw-value header** (`springboard_raw_value`) before sending. Listeners still see it in a record's headers. A listener that sends a record's headers on no longer sends a second copy of the value, which had doubled a record's size and failed one near the 1 MB limit.
+  - **The rest of a poll stays in memory after a failure** (`DefaultErrorHandler.setSeekAfterError(false)`) instead of being fetched again. Retries still run in place, and the consumer still polls while paused between them.
+  - **500 records a poll**, Kafka's default (supersedes D-048's 100).
+  - **Failure metrics name the listener's own exception and count every failed delivery once.** The `exception` tag skips Spring's wrapper exceptions, `BatchListenerFailedException` included. A batch that fails as a whole counts once per record per attempt. A batch failure that names its record is counted for that record alone. With `max-attempts` 1 the delivery behind each recovery is counted, since Spring reports no failed delivery then.
+  - **`MdcRecordInterceptor` reads the MDC once, writes it once and restores it once per record**, putting back the whole map, so keys a listener adds no longer carry over to the next record. Header checks use loops instead of streams and a regex.
+- **Alternatives:**
+  - (a) Keep fetching the rest of the poll again, with a shorter `fetch.max.wait.ms` (20 ms).
+  - (b) Asynchronous commits instead of more records a poll.
+  - (c) Hide the raw-value header from listeners by handing them a copy of each record.
+- **Rationale:**
+  - **Seek after error:** each failed record re-fetched the rest of its poll, and the fetch waited up to `fetch.max.wait.ms` (500 ms) for data. Unreadable records reached the dead-letter topic at about 11 a second across 6 consumers on the local broker. Without the re-fetch, 5,000 went through in 11.6 s (431 a second), and an in-place retry no longer waits the extra 500 ms. (a) reached about 184 a second in the review's measurements, and idle consumers would send about 25 times more fetch requests.
+  - **500 records a poll:** the container commits synchronously after each poll, and a Kafka 4 broker holds every offset commit for at least `group.coordinator.append.linger.ms` (5 ms). That, not the round trip D-048 blamed, capped a consumer at about 14,000 records a second at 100 records a poll. The load test on the local broker drained a backlog with 6 batch consumers at 257,000 records a second (avg 467 a call), against 89,000 at 100. A crash or rebalance can redeliver up to 500 records per partition instead of 100. (b) is faster still (over 700,000), but a failed asynchronous commit is only logged, so a rebalance could redeliver more than one poll.
+  - **Raw-value header:** stripping it where it leaves (the producer interceptor every springboard producer runs, and the dead-letter recoverer) is enough to stop the size blow-up. (c) would add a copy of every record on the hot path.
+  - **MDC:** Log4j copies the whole context map on every put and remove, and the interceptor made about 30 such calls a record. The review measured about 970 ns and 3.6 KB per record, against about 200 ns and 0.8 KB for one write and one restore.
+
+## D-051 · 2026-12-31 · springboard-kafka: low-severity review fixes and fixed buckets for the listener timer
+**Status:** Accepted. Supersedes D-046's percentile histogram for `spring.kafka.listener`.
+
+- **Decision:**
+  - **The listener timer gets ten fixed buckets** (`management.metrics.distribution.slo.spring.kafka.listener`: 5 ms to 10 s) instead of a full percentile histogram. The send timer keeps its full histogram.
+  - **A `__TypeId__` header naming the consumer's `clazz` is mapped to it** through `spring.json.type.mapping`, so the deserializer finds it in a map instead of loading the class by name for every record. A mapping the service sets in yaml comes after and wins for the same name. Trust is unchanged: Spring already trusts the target class's package.
+  - **The producer builder no longer has an `acks` rule of its own.** Kafka's check at `register` decides, so `acks("1")` works when idempotence is off in yaml, and a conflict fails with Kafka's `ConfigException`, as documented.
+  - **`batchListener` on the consumer builder is optional**: unset, the factory follows `spring.kafka.listener.type`. The unreadable-record wrapper is applied by the factory itself, after any container customizer or post-processor, rather than through the factory's single container-customizer slot.
+  - **springboard's error handler fills MDC from the failed record's headers** while it retries and dead-letters it, and puts it back after. A record that couldn't be read never reaches the record interceptor, so before this its log lines carried none of its ids.
+  - **The startup producer check keeps logging the config.** Kafka has no public way to run its producer checks without printing the settings, so each producer factory's settings appear once more in the startup log.
+- **Alternatives:**
+  - (a) Keep the listener's full histogram, or drop it.
+  - (b) Silence Kafka's config logger, or drop the startup check.
+- **Rationale:**
+  - **(a):** the listener timer is tagged per consumer, so a full histogram is about 70 series per consumer: 10 listeners at concurrency 3 add about 2,100 series per pod. Ten buckets keep `histogram_quantile` usable across pods at about 12 series per consumer. Dropping it would lose cross-pod percentiles entirely.
+  - **Type mapping:** the review measured the type lookup at about 542 ns and 1.9 KB per record, against about 248 ns and 1.2 KB with the mapping, about 8% of consume throughput.
+  - **(b):** the same logger prints every Kafka client's settings, which people read when debugging a connection. Without the startup check, a bad `acks` or `retries` fails at the first send instead of at startup.

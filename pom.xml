@@ -49,6 +49,7 @@
     <module>jpa</module>
     <module>redis</module>
     <module>http</module>
+    <module>kafka</module>
   </modules>
 
   <dependencies>

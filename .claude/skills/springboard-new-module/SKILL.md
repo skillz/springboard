@@ -5,7 +5,7 @@ description: Step-by-step checklist for adding a new opt-in springboard module (
 
 # Adding a module
 
-The checklist for a new opt-in module such as `springboard-kafka`. `springboard-web` is the reference implementation.
+The checklist for a new opt-in module such as `springboard-mongo`. `springboard-web` is the reference implementation.
 
 ## 1. Directory and pom
 

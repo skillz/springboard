@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.springboard</groupId>
+    <artifactId>springboard-build</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <relativePath>../build/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>springboard-kafka</artifactId>
+  <packaging>jar</packaging>
+  <name>Springboard Kafka</name>
+  <description>
+    Opt-in Kafka on Spring Boot's Kafka auto-configuration: a producer builder and registry
+    (one shared producer), a listener-factory builder, the KafkaMessage envelope as JSON,
+    CustomHeaders carried through MDC from producer to consumer, bounded retries then a
+    dead-letter topic, retry and dead-letter metrics, and fail-fast client defaults.
+    A service that produces or consumes Kafka records adds it.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.springboard</groupId>
+      <artifactId>springboard-core</artifactId>
+    </dependency>
+
+    <!-- spring-kafka plus Boot's Kafka auto-configuration (spring.kafka.*, SSL bundles, client metrics). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-kafka</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-starter-logging</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+
+    <!-- Integration tests run Kafka in Docker; they are skipped where Docker is absent. -->
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-kafka</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.awaitility</groupId>
+      <artifactId>awaitility</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+</project>

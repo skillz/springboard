@@ -1,6 +1,6 @@
 # Example: cashier-service
 
-A wallet feature written against `springboard-core`, `springboard-web`, `springboard-jpa`, `springboard-redis` and `springboard-http`, with imports: Postgres with a read replica, a Dao that keeps entities to itself, a bulk insert, a Redis cache, rate limit, lock and background job, a call to a payments provider, and a test. Everything here was compiled and run against the local Docker stack (the `local` repository next to this one) and Testcontainers. Module details: [core.md](core.md), [web.md](web.md), [jpa.md](jpa.md), [redis.md](redis.md), [http.md](http.md).
+A wallet feature written against `springboard-core`, `springboard-web`, `springboard-jpa`, `springboard-redis`, `springboard-http` and `springboard-kafka`, with imports: Postgres with a read replica, a Dao that keeps entities to itself, a bulk insert, a Redis cache, rate limit, lock and background job, a call to a payments provider, a deposit event over Kafka, and a test. Everything here was compiled and run against the local Docker stack (the `local` repository next to this one) and Testcontainers. Module details: [core.md](core.md), [web.md](web.md), [jpa.md](jpa.md), [redis.md](redis.md), [http.md](http.md), [kafka.md](kafka.md).
 
 ## Dependencies and configuration
 
@@ -22,6 +22,10 @@ A wallet feature written against `springboard-core`, `springboard-web`, `springb
     <groupId>com.springboard</groupId>
     <artifactId>springboard-http</artifactId>
   </dependency>
+  <dependency>
+    <groupId>com.springboard</groupId>
+    <artifactId>springboard-kafka</artifactId>
+  </dependency>
 </dependencies>
 ```
 
@@ -35,6 +39,8 @@ spring:
     password: ${DB_PASSWORD:springboard}
     hikari:
       maximum-pool-size: 10
+  kafka:                                # every producer and consumer; springboard seeds fail-fast defaults
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 server:
   jetty:
     max-connections: 4000   # about 4 per MB of max heap; this is for a 1 GB heap
@@ -420,7 +426,7 @@ public class WalletController {
 
 The service owns the transactions. Reads are `@Transactional(readOnly = true)`, so they go to the replica. `deposit` makes its remote calls first and then opens a read-write transaction with `TransactionTemplate`, so no connection is held across a network call. An annotated private method would also be self-invocation, which Spring ignores.
 
-Redis in `deposit`, in order: a per-user rate limit (`incrementCounterWithTTL`, a fixed one-minute window), a lock per wallet around the transaction, eviction of the cached wallet once the transaction has committed, and a receipt job on a queue.
+Redis in `deposit`, in order: a per-user rate limit (`incrementCounterWithTTL`, a fixed one-minute window), a lock per wallet around the transaction, eviction of the cached wallet once the transaction has committed, and a receipt job on a queue. Between the last two, the deposit is published to Kafka ([below](#kafka-deposit-events)).
 
 ```java
 package com.example.cashier.domain.wallet.service;
@@ -446,6 +452,7 @@ import com.example.cashier.data.request.WalletRequest;
 import com.example.cashier.domain.wallet.dao.WalletDao;
 import com.example.cashier.domain.wallet.model.DepositReceipt;
 import com.example.cashier.domain.wallet.model.WalletDto;
+import com.example.cashier.domain.wallet.producer.DepositProducer;
 import com.example.cashier.exception.CashierErrorCode;
 import com.example.cashier.exception.TooManyRequestsException;
 
@@ -466,6 +473,7 @@ public class WalletService {
     private final RedisClient redisClient;
     private final DistributedLockClient lockClient;
     private final QueueFactory queueFactory;
+    private final DepositProducer depositProducer;
 
     @Transactional(readOnly = true)     // runs on the reader when one is configured
     public List<WalletDto> search(Long userId, WalletRequest request) {
@@ -512,6 +520,10 @@ public class WalletService {
 
         // After commit. A read on a lagging replica can still re-cache the old balance; the 30 s TTL bounds that.
         walletDao.evictCached(userId, body.getCurrency());
+
+        // After commit, so a rolled-back deposit is never announced. Not awaited: the template logs a failed
+        // send at ERROR. An event that must never be lost waits for the transactional outbox (roadmap 2.4.1).
+        depositProducer.publish(wallet, body.getBalance());
 
         // The receipt goes out in the background, retried with backoff if it fails.
         queueFactory.queue(DepositReceipt.QUEUE, DepositReceipt.class)
@@ -779,6 +791,140 @@ public class PaymentsClient {
 ```
 
 A service or Dao calls `PaymentsClient`; the client never calls back into them. `charge` sets no headers: the deposit's `X-Idempotency-Key` reaches the provider from MDC, so a client retrying the deposit retries the charge with the same key and the provider answers it once. `refund` sets its own key, which replaces the MDC value for that call only; [http.md](http.md#setting-a-context-header-yourself) lists when that's needed. Calls to the provider show up as `http_client_requests_seconds{client_name="payments",uri="/charges/{id}",...}`, and its pool as `reactor_netty_connection_provider_*{name="payments"}`.
+
+## Kafka: deposit events
+
+`WalletService.deposit` publishes a `DepositMessage` once its transaction has committed, and the ledger feature consumes it. Both sides use the `spring.kafka` block above. The context headers of the deposit request (`X-Req-Id`, `X-User-Id`, `X-Idempotency-Key`) travel as record headers and are in the consumer's MDC while it runs. A consumer that throws is retried in place three times, then the record goes to `cashier.deposits-dlt` ([kafka.md](kafka.md)).
+
+The message is this service's own wire type, so it lives in `data/message/`:
+
+```java
+package com.example.cashier.data.message;
+
+import com.springboard.kafka.KafkaMessage;
+
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.NoArgsConstructor;
+import lombok.experimental.SuperBuilder;
+
+@Data
+@SuperBuilder
+@NoArgsConstructor
+@EqualsAndHashCode(callSuper = true)
+public class DepositMessage extends KafkaMessage<DepositMessage.Deposit> {
+
+    public static final String TOPIC = "cashier.deposits";
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Deposit {
+        private Long walletId;
+        private Long userId;
+        private String currency;
+        private Long amount;
+        private Long balance;
+    }
+}
+```
+
+`KafkaConfig` builds the topic's template and the ledger's listener factory. Every template shares one Kafka producer, and the listener's consumers run on virtual threads:
+
+```java
+package com.example.cashier.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+
+import com.springboard.kafka.KafkaConsumerBuilder;
+import com.springboard.kafka.KafkaListenerFactories;
+import com.springboard.kafka.KafkaProducerBuilder;
+import com.springboard.kafka.KafkaProducerRegistry;
+import com.example.cashier.data.message.DepositMessage;
+
+@Configuration
+public class KafkaConfig {
+
+    @Bean
+    public KafkaTemplate<String, DepositMessage> depositsKafkaTemplate(KafkaProducerRegistry kafkaProducers) {
+        return kafkaProducers.register(KafkaProducerBuilder.<DepositMessage>builder().topic(DepositMessage.TOPIC));
+    }
+
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, DepositMessage> depositsListenerFactory(
+            KafkaListenerFactories kafkaListenerFactories) {
+        return kafkaListenerFactories.create(KafkaConsumerBuilder.<DepositMessage>builder()
+                .groupId("cashier-ledger")
+                .clazz(DepositMessage.class)
+                .concurrency(3));
+    }
+}
+```
+
+The producer is a leaf, like a `*Client`: the service calls it, and it never calls back. Records are keyed by wallet, so one wallet's deposits are consumed in order:
+
+```java
+package com.example.cashier.domain.wallet.producer;
+
+import java.util.concurrent.CompletableFuture;
+
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+import org.springframework.stereotype.Component;
+
+import com.example.cashier.data.message.DepositMessage;
+import com.example.cashier.domain.wallet.model.WalletDto;
+
+import lombok.RequiredArgsConstructor;
+
+@Component
+@RequiredArgsConstructor
+public class DepositProducer {
+
+    private final KafkaTemplate<String, DepositMessage> depositsKafkaTemplate;
+
+    public CompletableFuture<SendResult<String, DepositMessage>> publish(WalletDto wallet, long amount) {
+        return depositsKafkaTemplate.sendDefault(String.valueOf(wallet.getId()), DepositMessage.builder()
+                .data(new DepositMessage.Deposit(wallet.getId(), wallet.getUserId(), wallet.getCurrency(), amount,
+                        wallet.getBalance()))
+                .build());
+    }
+}
+```
+
+`WalletService.deposit` calls it after the cache eviction ([Service](#service)). It doesn't wait for the broker: the template logs a failed send at ERROR.
+
+The consumer is an entry point, like a controller: it hands the record to a service and returns. Returning commits the offset; throwing (the ledger insert failed) retries the record:
+
+```java
+package com.example.cashier.domain.ledger.consumer;
+
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.stereotype.Component;
+
+import com.example.cashier.data.message.DepositMessage;
+import com.example.cashier.domain.ledger.service.LedgerService;
+
+import lombok.RequiredArgsConstructor;
+
+@Component
+@RequiredArgsConstructor
+public class DepositConsumer {
+
+    private final LedgerService ledgerService;
+
+    @KafkaListener(topics = DepositMessage.TOPIC, containerFactory = "depositsListenerFactory")
+    public void onDeposit(DepositMessage message) {
+        ledgerService.record(message.getData());
+    }
+}
+```
+
+Delivery is at least once, so `LedgerService.record` writes the entry keyed on the deposit (wallet id and resulting balance) with a unique constraint, and a redelivered record writes nothing twice. Provision `cashier.deposits` and `cashier.deposits-dlt` with the same partition count; the broker on MSK doesn't create topics on first use. Sends show up as `spring_kafka_template_seconds{name="cashier.deposits",...}`, the listener as `spring_kafka_listener_seconds`, its lag as `kafka_consumer_fetch_manager_records_lag_max`, and retries and dead letters as `springboard_kafka_retry_attempts_total` and `springboard_kafka_dlt_records_total`.
 
 ## Scheduled job
 

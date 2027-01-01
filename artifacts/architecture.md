@@ -12,7 +12,8 @@ springboard/
 ├── web/           com.springboard:springboard-web          jar            — opt-in HTTP stack
 ├── jpa/           com.springboard:springboard-jpa          jar            — opt-in Postgres persistence
 ├── redis/         com.springboard:springboard-redis        jar            — opt-in Redis
-└── http/          com.springboard:springboard-http         jar            — opt-in outbound HTTP
+├── http/          com.springboard:springboard-http         jar            — opt-in outbound HTTP
+└── kafka/         com.springboard:springboard-kafka        jar            — opt-in Kafka
 ```
 
 | Module | On the classpath | Contents |
@@ -22,8 +23,9 @@ springboard/
 | `springboard-jpa` | When the service declares it | Spring Data JPA, Postgres driver, Flyway, `BaseJpaEntity`, optional reader/writer routing, Hibernate/Hikari defaults. See [jpa.md](jpa.md). |
 | `springboard-redis` | When the service declares it | Redisson, `RedissonClientBuilder`, `RedisClient`, `CacheKeyFormatter`, `DistributedLockClient`, pub/sub, streams, job queue; active only when the service declares a `RedissonClient`. See [redis.md](redis.md). |
 | `springboard-http` | When the service declares it | `RestClient` on a Reactor Netty pool per provider: `ApiClientFactory`, `ApiClient`, `HttpEndpointConfig`, fail-fast timeouts, `CustomHeaders` propagation, 502/504 mapping, request and pool metrics; the service declares one `ApiClient` per provider. See [http.md](http.md). |
+| `springboard-kafka` | When the service declares it | Spring Kafka and Boot's Kafka auto-configuration (`spring.kafka.*`), `KafkaProducerRegistry` (one shared producer), `KafkaListenerFactories`, `KafkaMessage<T>` as JSON, `CustomHeaders` through MDC both ways, retry then dead-letter, retry and dead-letter counters, fail-fast send defaults. See [kafka.md](kafka.md). |
 
-Planned modules (not built yet): `springboard-mongo`, `springboard-kafka`, `springboard-grpc`. Each follows the [new-module checklist](../.claude/skills/springboard-new-module/SKILL.md).
+Planned modules (not built yet): `springboard-mongo`, `springboard-grpc`. Each follows the [new-module checklist](../.claude/skills/springboard-new-module/SKILL.md).
 
 ## The parent chain
 
@@ -37,6 +39,7 @@ springboard-web  ──parent──▶ springboard-build
 springboard-jpa  ──parent──▶ springboard-build
 springboard-redis ──parent──▶ springboard-build
 springboard-http ──parent──▶ springboard-build
+springboard-kafka ──parent──▶ springboard-build
 ```
 
 - **Why the root can't hold code:** a POM used as `<parent>` must be `packaging=pom`, and a pom-packaged project never compiles its `src/`. The code lives in modules.
@@ -99,6 +102,7 @@ The one sanctioned nesting is a transport with genuinely separate capabilities: 
 | jpa | `jpa.datasource.SpringboardReaderDataSourceAutoConfiguration`, `jpa.flyway.SpringboardFlywayAutoConfiguration` | `jpa.SpringboardJpaDefaultsEnvironmentPostProcessor` |
 | redis | `redis.SpringboardRedisAutoConfiguration`, `redis.queue.SpringboardQueueAutoConfiguration` (both need a service `RedissonClient` bean) | none: the builder and `springboard.redis.queue.*` carry the defaults |
 | http | `http.SpringboardHttpAutoConfiguration` (`ApiClientFactory`; the service builds its clients) | `http.SpringboardHttpDefaultsEnvironmentPostProcessor` |
+| kafka | `kafka.SpringboardKafkaAutoConfiguration`, after Boot's `KafkaAutoConfiguration` (registry, listener factories, error handler, MDC interceptors) | `kafka.SpringboardKafkaDefaultsEnvironmentPostProcessor` (seeds `spring.kafka.*`) |
 
 ## Stack choices
 

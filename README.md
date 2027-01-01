@@ -34,7 +34,9 @@ That is the whole setup: no versions, no exclusions, no `@ComponentScan`. Step b
 | `springboard-redis` | Version-less dependency | Redisson with a fail-fast client builder, `RedisClient` (buckets, keys, hashes, sorted sets, sets, counters, bitmaps, scripts, batches), `CacheKeyFormatter`, distributed locks, pub/sub, streams, job queue; the service declares its own `RedissonClient` — [artifacts/redis.md](artifacts/redis.md) |
 | `springboard-http` | Version-less dependency | `ApiClient`: `RestClient` on a Reactor Netty pool per provider with fail-fast timeouts, per-call timeout, response size cap, `CustomHeaders` propagation, 502/504 error mapping, TLS through SSL bundles, request and pool metrics; the service declares one client per provider — [artifacts/http.md](artifacts/http.md) |
 
-Planned: `springboard-mongo`, `springboard-kafka`, `springboard-grpc`.
+| `springboard-kafka` | Version-less dependency | On Boot's Kafka auto-configuration: per-topic producer builder and registry on one shared producer, listener-factory builder, `KafkaMessage<T>` envelope as JSON, `CustomHeaders` through MDC from producer to consumer, bounded retries then a dead-letter topic, retry and dead-letter metrics, fail-fast send defaults — [artifacts/kafka.md](artifacts/kafka.md) |
+
+Planned: `springboard-mongo`, `springboard-grpc`.
 
 ## Develop
 

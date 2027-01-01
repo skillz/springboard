@@ -14,6 +14,7 @@ The reference lives in `artifacts/` so people and Claude read the same text. Rea
 | `BaseJpaEntity`, bulk JDBC writes, reader/writer routing, JPA/Hikari defaults | [artifacts/jpa.md](../../../artifacts/jpa.md) |
 | `RedissonClientBuilder` defaults, `RedisClient`, `CacheKeyFormatter`, locks, pub/sub, streams, job queue | [artifacts/redis.md](../../../artifacts/redis.md) |
 | `ApiClientFactory`, `ApiClient`/`ApiRequest`, `HttpEndpointConfig`, outbound timeouts and pool, 502/504 mapping, header propagation, client metrics | [artifacts/http.md](../../../artifacts/http.md) |
+| `KafkaProducerRegistry`/`KafkaProducerBuilder`, `KafkaListenerFactories`/`KafkaConsumerBuilder`, `KafkaMessage`, MDC interceptors, retry and dead-letter handling, `spring.kafka.*` defaults, Kafka metrics | [artifacts/kafka.md](../../../artifacts/kafka.md) |
 | Modules, parent chain, properties, plugins, coverage, packages, bean wiring | [artifacts/architecture.md](../../../artifacts/architecture.md) |
 | Why something is the way it is | [artifacts/DECISIONS.md](../../../artifacts/DECISIONS.md) |
 
